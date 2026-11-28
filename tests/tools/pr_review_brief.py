@@ -36,6 +36,9 @@ DEPLOYED_PREFIXES = ("hpc_file_utils/", "deploy/", "etc/", "sync/", "scans/", "p
 NOT_EXPOSED = {HSM: "glade_hsm2 joins deploy/Makefile's TOOLS in its Phase 5"}
 MOSTLY_NEW = (300, 10)    # at least this many added lines, and this many times the deleted ones
 COMMENT_LINES = 6         # lines of each PR comment the brief shows
+ROOT = Path(__file__).resolve().parents[2]
+SWEEP_LEDGER = "docs/UNPLANNED_CITY_LEDGER.md"   # its Untriaged list: leads a PR may close
+REVIEW_BRANCH = "refs/heads/review-"             # what pr-review's step 6 leaves a worktree on
 # One fact kept on both sides (thresholds, GPFS bits, default paths, the request format): a
 # change to one side is read against the other's files.
 TWIN_SIDES = (
@@ -141,6 +144,33 @@ def memory_index():
             / "memory" / "MEMORY.md")
 
 
+def review_worktree(porcelain):
+    """``(path, exists)`` of the standing review worktree, from `git worktree list
+    --porcelain`: the first one after the main checkout that is detached or on a
+    ``review-<head>`` branch, else where to add one (``<main checkout>-review``). It has its
+    own environment, so a review re-pins it rather than adding another."""
+    blocks = [b.splitlines() for b in porcelain.strip().split("\n\n") if b.strip()]
+    paths = [b[0][len("worktree "):] for b in blocks if b[0].startswith("worktree ")]
+    for lines in blocks[1:]:
+        if any(ln == "detached" or ln.startswith("branch " + REVIEW_BRANCH) for ln in lines):
+            return lines[0][len("worktree "):], True
+    return (paths[0] + "-review" if paths else "<dir>"), False
+
+
+def ledger_leads(changed, text):
+    """``{total, naming}`` from the sweep ledger's Untriaged section: how many leads it
+    holds, and those that name a changed path (or a directory of one) between back-ticks."""
+    section = re.search(r"^## Untriaged\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    leads = re.findall(r"^- (.*?)(?=^- |^\S|\Z)", section.group(1) if section else "",
+                       re.S | re.M)
+    naming = []
+    for lead in leads:
+        names = re.findall(r"`([^`\s]+)`", lead)
+        if any(p == n or (n.endswith("/") and p.startswith(n)) for n in names for p in changed):
+            naming.append(" ".join(lead.split()))
+    return {"total": len(leads), "naming": naming}
+
+
 _PR_RANGE = re.compile(r"#(\d+)\s?[–-]\s?#?(\d+)")
 MAX_PATHS_SHOWN = 6   # per reading-list row; the Files list above has them all
 MAX_PR_RANGE = 20   # "#25-#30" is a run of PRs; "#30 - 2026" is a PR and a year
@@ -195,6 +225,8 @@ def pr_brief(number):
                        "body": c.get("body") or ""} for c in pr.get("comments", [])]
     pr["head"] = (pr.get("headRefOid") or "")[:7]
     brief["pr"] = pr
+    path, exists = review_worktree(_run(["git", "worktree", "list", "--porcelain"]) or "")
+    brief["worktree"] = {"path": path, "exists": exists}
     checks = _run(["gh", "pr", "checks", str(number)], any_exit=True) or ""   # exits 1 on a failure
     brief["checks"] = parse_checks(checks)
     brief["reruns"] = []
@@ -233,7 +265,7 @@ def parse_checks(text):
     return out
 
 
-def assemble(brief, index=None):
+def assemble(brief, index=None, ledger=None):
     changed = brief["changed"]
     brief["reading"] = reading_for_paths(changed)
     brief["unmapped"] = unmapped_paths(changed)
@@ -248,6 +280,11 @@ def assemble(brief, index=None):
     brief["memory"] = memory_lines(
         brief["number"], index or memory_index(), branch=pr.get("headRefName") or "",
         cited=cited_prs(pr)) if brief["number"] else []
+    try:
+        text = Path(ledger or ROOT / SWEEP_LEDGER).read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    brief["ledger"] = ledger_leads(changed, text)
     return brief
 
 
@@ -266,8 +303,13 @@ def report(brief, out=None):
             len(pr["commits"]), pr["url"]))
         say("  git diff %s" % brief["diff"])
         if pr.get("head") and pr["state"].lower() == "open":
-            say("  head %s: read it in a worktree pinned there"
-                " (git worktree add --detach <dir> %s)" % (pr["head"], pr["head"]))
+            tree = brief.get("worktree") or {"path": "<dir>", "exists": False}
+            if tree["exists"]:
+                say("  head %s: pin the review worktree there (git -C %s switch --detach %s)"
+                    % (pr["head"], tree["path"], pr["head"]))
+            else:
+                say("  head %s: read it in a review worktree pinned there"
+                    " (git worktree add --detach %s %s)" % (pr["head"], tree["path"], pr["head"]))
         least, ratio = MOSTLY_NEW
         if pr["additions"] >= least and pr["additions"] >= ratio * pr["deletions"]:
             say("  mostly new code: read the files in that worktree; the diff is for the"
@@ -330,6 +372,12 @@ def report(brief, out=None):
             " `make update` is due on both hosts (deploy/README.md)." % len(brief["deployed"]))
     for why in brief["not_exposed"]:
         say("\nDeploy: installed but not exposed yet (%s); no update is due for it." % why)
+    led = brief["ledger"]
+    if led["total"]:
+        say("\nLedger: %d untriaged leads in %s; a lead this PR closes is edited in the PR."
+            % (led["total"], SWEEP_LEDGER))
+        for lead in led["naming"]:
+            say("  names a changed path: %s" % (lead[:157] + "..." if len(lead) > 160 else lead))
     if brief["memory"]:
         say("\nMemory index lines naming this PR, its branch or a PR it cites:")
         for line in brief["memory"]:
