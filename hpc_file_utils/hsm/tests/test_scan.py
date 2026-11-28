@@ -1,0 +1,162 @@
+"""scan(): the threaded walk counts what `find <dir> -type f` would (with readable_only,
+`find <dir> -readable -type f`, as bash glade_hsm), the same way at every thread count."""
+
+import os
+
+import pytest
+
+from hpc_file_utils.hsm.classify import MIGRATES, STAYS_LINKED, STAYS_SMALL
+from hpc_file_utils.hsm.gpfs import WINATTR_OFFLINE, WINATTR_READONLY
+from hpc_file_utils.hsm.scan import scan
+from hpc_file_utils.hsm.tests.helpers import MiB, FakeGpfs, real, sparse
+
+ODD_NAMES = ["with space.txt", "glob[1]*?.txt", "new\nline.txt", "ütf8-名前.txt", "-dash"]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    root = tmp_path.resolve() / "tree"
+    for d in ("a/b/c", "a/d", "e", "empty"):
+        (root / d).mkdir(parents=True)
+    sparse(root / "a/offline.dat", 200 * MiB)               # heuristic: offline
+    real(root / "a/b/small.txt", 100)
+    sparse(root / "a/b/c/zero", 0)
+    for i in range(40):                                      # enough to spread over threads
+        real(root / "e" / f"f{i:02d}", 10)
+    for n in ODD_NAMES:
+        real(root / "a/d" / n, 1)
+    os.symlink("small.txt", root / "a/b/link-to-file")       # not counted (find -type f)
+    os.symlink(str(root / "e"), root / "a/link-to-dir")      # not followed
+    os.mkfifo(root / "a/fifo")                               # not counted
+    return root
+
+
+NFILES = 1 + 1 + 1 + 40 + len(ODD_NAMES)
+
+
+@pytest.mark.parametrize("threads", [1, 4, 16])
+def test_counts_regular_files_only(tree, threads):
+    t = scan(str(tree), threads=threads)
+    assert t.files == NFILES
+    assert t.offline == 1 and t.offline_bytes == 200 * MiB
+    assert t.dirs == 7
+    assert t.true_bytes == 200 * MiB + 100 + 40 * 10 + len(ODD_NAMES)
+    assert t.errors == 0 and t.unreadable_dirs == 0 and t.unreadable_files == 0
+
+
+def test_same_totals_at_every_thread_count(tree):
+    ref = scan(str(tree), threads=1).as_dict()
+    for n in (2, 8, 32):
+        d = scan(str(tree), threads=n).as_dict()
+        d["seconds"] = ref["seconds"]
+        assert d == ref
+
+
+def test_collects_offline_paths(tree):
+    t = scan(str(tree), threads=4, collect_offline=True)
+    assert t.offline_paths == [str(tree / "a/offline.dat")]
+
+
+def test_odd_names_are_paths_not_patterns(tree):
+    t = scan(str(tree / "a/d"), threads=2)
+    assert t.files == len(ODD_NAMES)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+def test_unreadable_files_and_dirs_are_counted_separately(tree):
+    os.chmod(tree / "a/b/small.txt", 0)
+    os.chmod(tree / "a/b/c", 0)
+    try:
+        t = scan(str(tree), threads=4, readable_only=True)
+        t_all = scan(str(tree), threads=4)
+    finally:
+        os.chmod(tree / "a/b/c", 0o755)
+        os.chmod(tree / "a/b/small.txt", 0o644)
+    assert t.unreadable_files == 1
+    assert t.unreadable_dirs == 1
+    assert t.files == NFILES - 2          # small.txt, and zero inside the unreadable dir
+    assert t_all.unreadable_files == 0    # the default: like find -type f
+    assert t_all.files == NFILES - 1      # only the file in the unreadable dir is missed
+
+
+def test_missing_root_is_an_unreadable_dir(tmp_path):
+    t = scan(str(tmp_path / "nope"), threads=2)
+    assert (t.files, t.unreadable_dirs) == (0, 1)
+
+
+def test_gpfs_flags_and_fates(tmp_path):
+    root = tmp_path.resolve()
+    paths = {n: real(root / n, 1) for n in ("mig", "big", "linked", "tiny")}
+    g = FakeGpfs({
+        paths["mig"]: (300 * MiB, 1, WINATTR_OFFLINE | WINATTR_READONLY),
+        paths["big"]: (200 * MiB, 200 * MiB // 512, 0),
+        paths["linked"]: (200 * MiB, 200 * MiB // 512, WINATTR_READONLY, 2),
+        # "tiny" is not in the table: falls back to the heuristic
+    })
+    t = scan(str(root), threads=3, gpfs=g)
+    assert t.files == 4 and t.exact == 3
+    assert t.offline == 1
+    assert t.fate_files[MIGRATES] == 1 and t.fate_bytes[MIGRATES] == 200 * MiB
+    assert t.fate_files[STAYS_LINKED] == 1
+    assert t.fate_files[STAYS_SMALL] == 1
+    assert (t.readonly, t.readonly_known) == (2, 3)
+    assert t.bash_candidates == 2          # bash: true size > ~100 MiB and not offline
+
+
+def test_progress_callback(tree):
+    calls = []
+    scan(str(tree), threads=2, progress=lambda *a: calls.append(a), progress_interval=0.0001)
+    # may or may not fire on a tree this small; when it does it gets 4 numbers
+    assert all(len(c) == 4 for c in calls)
+
+
+@pytest.mark.parametrize("batch", [1, 3, 7, 10000])
+def test_big_directories_are_split_into_batches(tree, monkeypatch, batch):
+    from hpc_file_utils.hsm import scan as scan_mod
+    monkeypatch.setattr(scan_mod, "BATCH", batch)
+    for threads in (1, 5):
+        t = scan(str(tree), threads=threads, collect_offline=True)
+        assert (t.files, t.offline, t.dirs) == (NFILES, 1, 7)
+        assert t.offline_paths == [str(tree / "a/offline.dat")]
+
+
+def test_queue_serves_file_batches_before_directories():
+    from hpc_file_utils.hsm.scan import DIR, FILES, _Queue
+    q = _Queue(["/r"])
+    assert q.get() == (DIR, "/r")
+    q.put_files(["/r/f1"])
+    q.put_files(["/r/f2"])
+    q.done(["/r/a", "/r/b"])
+    assert [q.get() for _ in range(2)] == [(FILES, ["/r/f1"]), (FILES, ["/r/f2"])]
+    assert q.get() == (DIR, "/r/b")                    # then depth first
+
+
+def test_file_batches_do_not_pile_up(tmp_path, monkeypatch):
+    """Batches are taken before the next directory is listed, so at most one directory's
+    worth waits in memory (the first cut queued every batch until the walk ended)."""
+    from hpc_file_utils.hsm import scan as scan_mod
+    root = tmp_path.resolve()
+    for d in range(4):
+        (root / f"d{d}").mkdir()
+        for f in range(30):
+            real(root / f"d{d}" / f"f{f}", 1)
+    monkeypatch.setattr(scan_mod, "BATCH", 4)
+    t = scan(str(root), threads=1)
+    assert t.files == 120
+    assert t.max_batches <= 30 // 4
+
+
+def test_an_unexpected_worker_error_is_raised_not_a_short_count(tree, monkeypatch):
+    from hpc_file_utils.hsm import scan as scan_mod
+    real_classify = scan_mod.classify
+    boom = str(tree / "e" / "f07")
+
+    def flaky(path, gpfs=None):
+        if path == boom:
+            raise RuntimeError("bug in a worker")
+        return real_classify(path, gpfs)
+
+    monkeypatch.setattr(scan_mod, "classify", flaky)
+    for threads in (1, 4):
+        with pytest.raises(RuntimeError, match="bug in a worker"):
+            scan(str(tree), threads=threads)

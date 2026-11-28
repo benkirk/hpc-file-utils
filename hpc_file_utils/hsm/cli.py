@@ -1,0 +1,178 @@
+"""glade_hsm2: the Python glade_hsm (console script, see [project.scripts]).
+
+Phase 1 implements the read-only subcommands, status and inspect; migrate and recall still
+point at the bash glade_hsm. See hpc_file_utils/hsm/README.md.
+"""
+
+import argparse
+import json
+import sys
+
+from hpc_file_utils.hsm import status as st
+from hpc_file_utils.hsm.gpfs import load_gpfs
+from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
+
+PROG = "glade_hsm2"
+DEFAULT_THREADS = 16
+
+USAGE = f"Usage: {PROG} <migrate|recall|status|inspect> <subcommand options> <dirname(s)> <filename(s)>"
+
+HELP = {
+    "migrate": f"""\
+Usage: {PROG} migrate <dirname(s)> <filename(s)>
+
+  Relocates files/directories in preparation for HSM migration.
+
+  For each specified <dirname(s)>, <filename(s)>, relocates entity into a
+  "/COLD_STORAGE/" path in preparation for HSM migration.
+
+  Example:
+
+     {PROG} migrate [--single-copy] /glade/campaign/mylab/myproj/results/
+
+       will relocate
+         /glade/campaign/mylab/myproj/results/ ->
+         /glade/campaign/mylab/myproj/COLD_STORAGE/results/
+
+  Batch system processes then run at regular intervals and migrate all
+  large files (>100 MiB) underneath "/COLD_STORAGE/" paths onto tape storage.
+  All files inside a "/COLD_STORAGE/" are marked immutable regardless of size,
+  which prevents modification of contents and metadata (permissions, etc.).
+
+  Name collisions are reported but must be resolved by the user.
+
+  (Not yet implemented in {PROG}: use glade_hsm migrate.)
+""",
+    "recall": f"""\
+Usage: {PROG} recall <dirname(s)> <filename(s)>
+
+  Submits a recall request for entire directory tree(s), or listed file(s).
+
+   Example:
+
+      {PROG} recall /glade/campaign/mylab/myproj/COLD_STORAGE/results/
+
+        requests that all previously migrated files inside
+          /glade/campaign/mylab/myproj/COLD_STORAGE/results/
+        be recalled from tape to disk in order to become readable.
+        All files have their "immutability" attribute removed, allowing for modification.
+
+   NOTE: recalled files can be read from inside their "/COLD_STORAGE/" location
+   for 7 days, after which they will be re-migrated at the next scheduled interval.
+   To permanently extract a file/directory from HSM, manually mv outside of "/COLD_STORAGE/".
+
+  (Not yet implemented in {PROG}: use glade_hsm recall.)
+""",
+    "status": f"""\
+Usage: {PROG} status <dirname(s)> <filename(s)>
+
+  Summarizes the on-disk and total volume consumed by <dirname(s)>, where each file
+  stands with the HSM (offline, recalled, waiting for migration, staying on disk), and
+  the state of any recall or migrate requests for them from the last 31 days: queued,
+  in progress (with how many requested files are back on disk), or complete.
+  Ends with the HSM service's own status.
+
+  Example:
+    {PROG} status /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE
+
+  For individual files, one line each:
+    {PROG} status /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/inside_0.dat
+    /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/inside_0.dat: [256.00MiB, migrated]
+
+  States: "on disk", "migrated" (offline: on tape only) and "premigrated" (recalled:
+  on disk, with a valid tape copy; re-migrated without new tape writes).
+  -v/--verbose also prints each request's log and the service's full status.
+""",
+    "inspect": f"""\
+Usage: {PROG} inspect <dirname(s)>
+
+  Examines <dirname(s)> for HSM suitability.
+  Reports the number of files and total volume of potential HSM disk savings.
+
+  Example:
+    {PROG} inspect /glade/campaign/cisl/csg
+    Inspecting '/glade/campaign/cisl/csg' HSM suitability:
+      Total Files: 222,299 [17 Offline]
+      Total Data:  6.65 TiB On Disk
+      HSM Suitability: 1,786 files, 4.56 TiB
+
+  "HSM Suitability" counts the files the weekly migration would move to tape if they
+  were under COLD_STORAGE: more than 100 MiB allocated on disk (after compression),
+  not hard-linked, and below 19000 GiB.
+""",
+}
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-f", "--force", action="store_true",
+                        help="do not ask for confirmation")
+    common.add_argument("--single-copy", action="store_true",
+                        help="migrate: limit migrated files to a single tape copy")
+    common.add_argument("--threads", type=int, default=DEFAULT_THREADS, metavar="N",
+                        help=f"scanner threads (default {DEFAULT_THREADS})")
+    common.add_argument("--readable", action="store_true",
+                        help="count only files you can read, like find -readable and the bash "
+                             "glade_hsm (slower: one more metadata call per file you do not own)")
+    common.add_argument("-v", "--verbose", action="store_true",
+                        help="more detail: request logs, scan statistics, service status")
+    common.add_argument("--json", action="store_true",
+                        help="print the results as one JSON document instead of text")
+    common.add_argument("paths", nargs="*", metavar="path")
+
+    p = argparse.ArgumentParser(prog=PROG, usage=USAGE.removeprefix("Usage: "),
+                                description="Campaign Storage HSM front end (Python glade_hsm).")
+    sub = p.add_subparsers(dest="mode", metavar="<migrate|recall|status|inspect>")
+    for mode, text in HELP.items():
+        sub.add_parser(mode, parents=[common], usage=argparse.SUPPRESS, description=text,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    return p
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
+    if not argv:
+        print(USAGE)
+        return 0
+    args = parser.parse_args(argv)
+    if args.mode is None:
+        print(USAGE)
+        return 0
+
+    if args.mode in ("migrate", "recall"):
+        print(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}",
+              file=sys.stderr)
+        return 2
+
+    ld = writable_log_dir()
+    if ld is None:
+        print("No writable logdir found!!", file=sys.stderr)
+        return 1
+
+    if not args.paths:
+        print(f"{PROG} {args.mode} : No arguments specified\n\n{USAGE}", file=sys.stderr)
+        return 1
+    try:
+        targets = resolve_all(args.paths, PROG)
+    except PathError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.threads < 1:
+        print(f"{PROG}: --threads must be at least 1", file=sys.stderr)
+        return 1
+
+    ctx = st.Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
+                     verbose=args.verbose, json=args.json, readable=args.readable)
+    rc = st.do_status(ctx, targets) if args.mode == "status" else st.do_inspect(ctx, targets)
+    if args.json:
+        json.dump({"tool": PROG, "mode": args.mode, "log_dir": ld,
+                   "gpfs": ctx.gpfs is not None, "threads": args.threads,
+                   "readable": args.readable,
+                   "results": ctx.records}, sys.stdout, indent=1)
+        print()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

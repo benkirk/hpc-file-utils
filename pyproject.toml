@@ -28,6 +28,7 @@ walktar = "hpc_file_utils.walk.cli:walktar"
 walksync = "hpc_file_utils.walk.cli:walksync"
 walkfind = "hpc_file_utils.walk.cli:walkfind"
 walkrm = "hpc_file_utils.walk.cli:walkrm"
+glade_hsm2 = "hpc_file_utils.hsm.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["hpc_file_utils*"]
@@ -37,6 +38,7 @@ exclude = ["*.tests", "*.tests.*"]
 testpaths = [
     "tests",
     "hpc_file_utils/walk/tests",
+    "hpc_file_utils/hsm/tests",
     "sync/tests",
     "tools/glade_hsm/tests",
     "tools/glade_purge/tests",
