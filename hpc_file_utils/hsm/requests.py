@@ -323,13 +323,19 @@ LIST_MODE = 0o600     # as the real lists (bash's mktemp): only the owner and th
 
 
 def _create_exclusive(path, data):
+    """Create path (it must not exist) holding data. On any failure or interruption (a
+    signal: SystemExit) it is removed again, so no .log is left without its .filelist."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, LOG_MODE)
     try:
-        os.fchmod(fd, LOG_MODE)        # not the umask's or a default ACL's choice
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        try:
+            os.fchmod(fd, LOG_MODE)    # not the umask's or a default ACL's choice
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except BaseException:
+        os.unlink(path)
+        raise
 
 
 def submit_recall(log_dir, recall_list, lab, first_line, extra=(), user=None,

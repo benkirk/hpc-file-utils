@@ -289,3 +289,18 @@ def test_a_list_that_cannot_be_flushed_is_removed(logs):
             rl.add(["/c/x"])
             rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
     assert os.listdir(logs) == []
+
+
+@pytest.mark.parametrize("exc", [SystemExit(143), OSError(28, "No space left on device")])
+def test_an_interrupted_log_write_leaves_neither_file(logs, monkeypatch, exc):
+    """#40 review note: a signal (SystemExit from the handler) or an error while the .log
+    was being written left it behind: a .log without its .filelist would read as a
+    request queued forever."""
+    def interrupted(fd, mode):
+        raise exc
+    with pytest.raises(type(exc)):
+        with rq.RecallList(str(logs)) as rl:
+            rl.add(["/c/x"])
+            monkeypatch.setattr(rq.os, "fchmod", interrupted)
+            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+    assert os.listdir(logs) == []
