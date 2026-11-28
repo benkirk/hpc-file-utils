@@ -51,8 +51,8 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
   The weekly migration then makes files immutable again once they are past 10 minutes old and
   past `EXPIRATION_TIME + 7 days`, or `EXPIRATION_TIME` is null or 1969.
 - **Migration eligibility:**
-  - allocated size > 100 MB (on disk, after compression);
-  - allocated size < 19000 GB;
+  - allocated size > 100 MiB (on disk, after compression; the policy's `KB_ALLOCATED/1024 > 100`);
+  - allocated size < 19000 GiB;
   - `nlink == 1`;
   - not already migrated;
   - at least 10 minutes old;
@@ -60,7 +60,9 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
 - **Offline/premigrated/immutable flags in one call.**
   - `gpfs_stat_x(path, &mask=0 /*lite*/, iattr, buflen)` returns `ia_winflags`:
     OFFLINE 0x0100, PREMIGRATED 0x8000, COMPRESSED 0x0002.
-  - It also returns `ia_flags`, which includes `GPFS_IAFLAG_IMMUTABLE` 0x00010000.
+  - Immutability: `ia_flags` never carries `GPFS_IAFLAG_IMMUTABLE` on GLADE (lite or exact).
+    `GPFS_WINATTR_READONLY` (0x0200) in `ia_winflags` does: it matched `mmlsattr -L`
+    "immutable" on 2,121 sampled files (Phase 1, 2026-11-28).
   - It does not work off GPFS (Derecho scratch is Lustre), so fall back to `lstat` plus the
     heuristic.
 - **Performance** (derecho login node, 1 CPU):
@@ -89,7 +91,8 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
   `/dev/tty`), and `timestamp` (`date +%F@%T`).
 - `tools/glade_hsm/libexec/glade_hsm_scan_filelist.py`: `GpfsStat`, `get_file_status`, the
   totals output. **Reuse:** move `GpfsStat`/`_IAttr64Head` into `hpc_file_utils/hsm/gpfs.py` and
-  extend it to return `ia_flags` and `ia_nlink`. Leave the bash scanner as it is.
+  extend it to return `ia_flags` and `ia_nlink` (done in Phase 1; immutability comes from
+  READONLY in `ia_winflags`). Leave the bash scanner as it is.
 - Tests:
   - `tools/glade_hsm/tests/glade_hsm_recall_test.sh`: scratch tree, sparse files,
     `GLADE_HSM_ROOTS` / `GLADE_HSM_TTY` / `log_dir`;
@@ -120,7 +123,8 @@ a request made by the other. Everything else may improve (see the decision above
   - log line `${ts}: ${USER} initiated recall request of N files`.
 - **Migrate log:** `migrate-${USER}-${sha16(path)}-${ts}.log` with User / Original / New lines.
 - **`status <dir>`:** shows the logs in `log_dir` from the last 31 days matching
-  `recall-*${sha16(dir)}*.log` that mention the dir.
+  `recall-*${sha16(dir)}*.log` that mention the dir. The search is recursive (`find`), so it
+  includes `requests/completed/`, where the service moves finished requests.
 - **Confirmation:** read from `GLADE_HSM_TTY` (default `/dev/tty`); only `y`/`Y` proceeds;
   `-f` or `--force` skips it. The prompt wording may change.
 - **Exit codes:** 0 on success or a declined prompt, non-zero on errors, as in bash.
@@ -138,8 +142,8 @@ them, and describe each change in the README and the PR.
   - The rest go to the service in the `.filelist`, so the `.filelist` can now also contain
     resident files. The service's recall rule only recalls migrated files, so these cost no tape
     work.
-- **`inspect` "HSM Suitability"** uses the policy's rule: on disk > 100 MB, `nlink == 1`,
-  < 19000 GB.
+- **`inspect` "HSM Suitability"** uses the policy's rule: allocated > 100 MiB, `nlink == 1`,
+  < 19000 GiB.
 - **Migrate is rename-only.** `os.rename`; EXDEV is an error, never a copy.
 - **Guard rails.** Refuse:
   - targets fewer than 2 levels below a root (e.g. `/glade/campaign/<lab>` itself);
@@ -168,7 +172,15 @@ hpc_file_utils/hsm/
 ```
 
 ## Phases (one PR each)
-1. **Read-only: scanner, `status`, `inspect`.**
+1. **Read-only: scanner, `status`, `inspect`.** Done (2026-11-28, the Phase 1 PR): see
+   [hpc_file_utils/hsm/README.md](../hpc_file_utils/hsm/README.md). Parity: the same totals as bash on a scratch
+   tree, 8 real COLD_STORAGE dirs and five 170–200k-file cesm trees. Timing (cold, derecho
+   login node): bash ran at 3.6k files/s, not the 1.6k/s assumed above (its `find` and
+   scanner run as a pipeline). glade_hsm2 ran at 1.6k files/s with 1 thread, 19.6k with 16
+   and 21.9k with 32, so 5–6×, short of the 10× target. The limit is the GPFS client's system
+   CPU (~80 µs per metadata call), and the per-file `access()` that keeps `find -readable`
+   parity costs ~25%.
+   `status` also reports in-flight recalls and migrations (user, 2026-11-28).
    - Build the package skeleton, `gpfs.py`, `scan.py` and `classify.py`, plus the
      `glade_hsm2 status|inspect` subcommands and their unit tests.
    - Parity test `glade_hsm2_parity_test.sh`: run bash `glade_hsm` and `glade_hsm2` on the same
@@ -181,13 +193,16 @@ hpc_file_utils/hsm/
    - Extend `glade_hsm_recall_test.sh`, or add a twin, for glade_hsm2.
 3. **Immutability fix.**
    - **First, with the user's OK,** test as a normal user on our own test data:
-     `mmchattr -E <now> -i no` on `/glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/tiny.txt`.
+     `mmchattr -E <now> -i no` on a file in
+     `/glade/campaign/cisl/csg/benkirk/hsm2_test/COLD_STORAGE/small_tree/` (benkirk-owned,
+     staged 2026-11-28 by `hpc_file_utils/hsm/dev/stage_hsm2_testdata.sh`; see its
+     `MANIFEST`). `hsm_data` is csgteam-owned and not writable by benkirk.
      Confirm it with `mmlsattr -L` (`immutable: no`, plus the expiration time). The weekly
      policy makes it immutable again later. Also try `gpfs_fcntl(GPFS_FCNTL_SET_IMMUTABLE /
      SET_EXPIRATION_TIME)` via ctypes on an `O_RDONLY` fd as a fork-free option, keeping
      whichever works.
    - **Then implement the hybrid** (user's decision, 2026-11-27). The candidates are resident
-     files under the requested `COLD_STORAGE*` paths that are immutable (`ia_flags` bit).
+     files under the requested `COLD_STORAGE*` paths that are immutable (READONLY winattr).
      After confirmation:
      1. **Clear what we can.** Run `clear_immutable()` in batches of about 200 files per call,
         but only on files we can write (`os.access(W_OK)`; skip the rest without trying).
