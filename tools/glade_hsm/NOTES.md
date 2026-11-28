@@ -120,9 +120,13 @@ sampled with `dev/hsm_offline_bench.py --every k --max-files 3000`.
 
 **Conclusion:** on real COLD_STORAGE data the heuristic has been exact. `gpfs_stat_x`
 (lite) is just as fast cold and exact by construction. It also sees PREMIGRATED and
-COMPRESSED, and it is not fooled by sparse or extremely compressible files. The
-recommendation is to use it where libgpfs answers, with the heuristic as the per-file
-fallback.
+COMPRESSED, and it is not fooled by sparse or extremely compressible files.
+
+**Adopted (#32, 2026-11-27):** `libexec/glade_hsm_scan_filelist.py` uses lite `gpfs_stat_x`
+when libgpfs answers, and falls back to the heuristic per file. Set `GLADE_HSM_NO_GPFS=1` to
+force the heuristic. `status`/`inspect` report "Premigrated (on disk + tape)", and
+`status <file>` uses the same scanner. PREMIGRATED has not been seen live yet: nothing was
+premigrated at the time, and testing it needs a real recall.
 
 ### Threaded scans (2026-11-27, derecho login node, 1 CPU in the cgroup, `dev/hsm_scan_threads_bench.py`)
 
