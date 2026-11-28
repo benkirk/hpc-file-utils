@@ -9,12 +9,12 @@
      - Last recall:
 """
 
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional
 
-DEFAULT_STATUS_FILE = "/glade/u/CS_HSM/hsm.status"
+from hpc_file_utils.hsm import settings
+
 DATE_FORMAT = "%a %b %d %H:%M:%S %Y"
 STALE_SECONDS = 2 * 3600            # the file is rewritten about every 10 minutes
 
@@ -36,10 +36,6 @@ class ServiceStatus:
         return age is not None and age > STALE_SECONDS
 
 
-def status_file():
-    return os.environ.get("GLADE_HSM_STATUS_FILE", DEFAULT_STATUS_FILE)
-
-
 def parse_date(text):
     try:
         return datetime.strptime(" ".join(text.split()), DATE_FORMAT)
@@ -49,7 +45,7 @@ def parse_date(text):
 
 def read_status(path=None):
     """A ServiceStatus, or None when the file is missing or unreadable."""
-    path = path or status_file()
+    path = path or settings.status_file()
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = [ln.rstrip("\n") for ln in f]

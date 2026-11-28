@@ -13,7 +13,8 @@ import pytest
 
 from hpc_file_utils.hsm.classify import from_stat, MIGRATED
 from hpc_file_utils.hsm.gpfs import (MODE_BITS, SLITE_ALL, SLITE_EXACT, WINATTR_OFFLINE,
-                                     GpfsStat, libgpfs_path)
+                                     GpfsStat)
+from hpc_file_utils.hsm.settings import libgpfs_path
 
 pytestmark = pytest.mark.site
 

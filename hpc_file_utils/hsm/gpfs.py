@@ -14,7 +14,8 @@ import os
 import threading
 from typing import NamedTuple
 
-DEFAULT_LIBGPFS = "/usr/lpp/mmfs/lib/libgpfs.so"
+from hpc_file_utils.hsm import settings
+from hpc_file_utils.hsm.settings import DEFAULT_LIBGPFS
 
 # gpfs.h: gpfs_winattr_t.winAttrs, also returned as gpfs_iattr64_t.ia_winflags
 WINATTR_ARCHIVE = 0x0001
@@ -100,16 +101,12 @@ class ThreadLocalGpfs:
         return g(path)
 
 
-def libgpfs_path():
-    return os.environ.get("GLADE_HSM_LIBGPFS", DEFAULT_LIBGPFS)
-
-
 def load_gpfs():
     """A thread-safe stat_x callable, or None when libgpfs is unavailable or disabled
     (GLADE_HSM_NO_GPFS set)."""
-    if os.environ.get("GLADE_HSM_NO_GPFS"):
+    if settings.no_gpfs():
         return None
-    path = libgpfs_path()
+    path = settings.libgpfs_path()
     try:
         GpfsStat(path)                     # fail now, not in every worker
     except (OSError, AttributeError):

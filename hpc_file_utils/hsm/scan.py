@@ -21,7 +21,7 @@ import time
 
 from hpc_file_utils.hsm.classify import (MIGRATED, PREMIGRATED, MIGRATES, STAYS_HUGE,
                                          STAYS_LINKED, STAYS_SMALL, TAPE, bash_candidate,
-                                         classify, fate)
+                                         classify, fate, knobs)
 
 FATES = (MIGRATES, STAYS_SMALL, STAYS_LINKED, STAYS_HUGE, TAPE)
 MAX_ERROR_MESSAGES = 5
@@ -36,7 +36,9 @@ class Totals:
                 "compressed", "readonly", "readonly_known", "exact",
                 "dirs", "unreadable_files", "unreadable_dirs", "errors")
 
-    def __init__(self):
+    def __init__(self, threshold=None):
+        # the bash rule's threshold, read once (settings.heuristic_threshold())
+        self.threshold = knobs().threshold if threshold is None else threshold
         for c in self.COUNTERS:
             setattr(self, c, 0)
         self.fate_files = dict.fromkeys(FATES, 0)
@@ -59,7 +61,7 @@ class Totals:
         f = fate(info)
         self.fate_files[f] += 1
         self.fate_bytes[f] += info.ondisk_bytes
-        if bash_candidate(info):
+        if bash_candidate(info, self.threshold):
             self.bash_candidates += 1
             self.bash_candidate_bytes += info.ondisk_bytes
         if info.compressed:
@@ -172,12 +174,13 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
     """
     access, R_OK = os.access, os.R_OK
     myuid = os.getuid()
+    k = knobs()                                # once per thread, not per file
 
     def classify_files(paths):
         offline = [] if offline_sink is not None else None
         for p in paths:
             try:
-                info = classify(p, gpfs)
+                info = classify(p, gpfs, k)
             except OSError as exc:
                 totals.error(f"{p}: {exc.strerror}")
                 continue

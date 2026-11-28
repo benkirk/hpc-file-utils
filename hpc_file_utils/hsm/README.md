@@ -120,6 +120,10 @@ files (already back on disk) are not requested.
 
 ## Environment
 
+Every setting is read in `settings.py` when it is used, never at import (a scan reads its
+two heuristic knobs once, as it starts). This table is its `SETTINGS`;
+`tests/test_settings.py` keeps the two equal.
+
 | variable | default | meaning |
 |---|---|---|
 | `log_dir` | `/glade/u/CS_HSM/requests` | the request directory; must be writable (tests point it at scratch) |
@@ -127,7 +131,9 @@ files (already back on disk) are not requested.
 | `GLADE_HSM_STATUS_FILE` | `/glade/u/CS_HSM/hsm.status` | the service's status file |
 | `GLADE_HSM_NO_GPFS` | unset | set: ignore libgpfs, use the size heuristic only |
 | `GLADE_HSM_LIBGPFS` | `/usr/lpp/mmfs/lib/libgpfs.so` | where libgpfs is |
-| `GPFS_BLOCKSIZE`, `HSM_THRESHOLD_SIZE_CHECK` | 512, 100 MiB − 10 | the heuristic's knobs, as in bash |
+| `GLADE_HSM_TTY` | `/dev/tty` | where the y/n answer is read from (tests point it at a file) |
+| `GPFS_BLOCKSIZE` | 512 | bytes per allocated block, as in bash |
+| `HSM_THRESHOLD_SIZE_CHECK` | 100 MiB − 10 | the size heuristic's threshold in bytes, as in bash |
 
 ## How it works
 

@@ -17,6 +17,7 @@ import os
 import stat
 from typing import NamedTuple, Optional
 
+from hpc_file_utils.hsm import settings
 from hpc_file_utils.hsm.gpfs import (WINATTR_COMPRESSED, WINATTR_OFFLINE,
                                      WINATTR_PREMIGRATED, WINATTR_READONLY)
 
@@ -25,9 +26,18 @@ ON_DISK, MIGRATED, PREMIGRATED = "on disk", "migrated", "premigrated"
 MiB = 1024 * 1024
 GiB = 1024 * MiB
 
-# the bash tool's knobs (it exports them to its scanner), same defaults
-BLOCKSIZE = int(os.environ.get("GPFS_BLOCKSIZE", 512))
-HEURISTIC_THRESHOLD = int(os.environ.get("HSM_THRESHOLD_SIZE_CHECK", 100 * MiB - 10))
+
+
+class Knobs(NamedTuple):
+    """The bash tool's knobs (GPFS_BLOCKSIZE, HSM_THRESHOLD_SIZE_CHECK), read from the
+    settings once per scan, not per file: a read per file cost 45% of a warm scan."""
+    blocksize: int
+    threshold: int
+
+
+def knobs():
+    return Knobs(settings.blocksize(), settings.heuristic_threshold())
+
 
 # the migration policy (csfs1_migrate_to_tape): MB_ALLOCATED > 100, GB_ALLOCATED < 19000,
 # NLINK == 1, where MB_ALLOCATED = KB_ALLOCATED/1024
@@ -55,8 +65,10 @@ class FileInfo(NamedTuple):
     uid: int = -1
 
 
-def classify(path, gpfs=None):
-    """FileInfo for the regular file at path. Raises OSError if it cannot be stat'ed."""
+def classify(path, gpfs=None, k=None):
+    """FileInfo for the regular file at path. Raises OSError if it cannot be stat'ed.
+    k: the Knobs (read now when not given; a scan passes them)."""
+    k = k or knobs()
     if gpfs is not None:
         try:
             a = gpfs(path)
@@ -64,7 +76,7 @@ def classify(path, gpfs=None):
             pass                       # e.g. not a GPFS file: the heuristic below
         else:
             if stat.S_ISREG(a.mode):
-                alloc = a.blocks * BLOCKSIZE
+                alloc = a.blocks * k.blocksize
                 w = a.winflags
                 if w & WINATTR_OFFLINE:
                     state = MIGRATED
@@ -76,15 +88,16 @@ def classify(path, gpfs=None):
                                 bool(w & WINATTR_COMPRESSED), bool(w & WINATTR_READONLY), True,
                                 a.mode, a.uid)
     st = os.lstat(path)
-    return from_stat(st)
+    return from_stat(st, k)
 
 
-def from_stat(st):
+def from_stat(st, k=None):
     """FileInfo from an os.stat_result, by the size heuristic."""
+    k = k or knobs()
     size = st.st_size
-    alloc = st.st_blocks * BLOCKSIZE
+    alloc = st.st_blocks * k.blocksize
     ondisk = min(size, alloc)
-    state = MIGRATED if size > HEURISTIC_THRESHOLD and size > 100 * ondisk else ON_DISK
+    state = MIGRATED if size > k.threshold and size > 100 * ondisk else ON_DISK
     return FileInfo(state, size, ondisk, alloc, st.st_nlink, False, None, False,
                     st.st_mode, st.st_uid)
 
@@ -102,6 +115,8 @@ def fate(info):
     return MIGRATES
 
 
-def bash_candidate(info):
+def bash_candidate(info, threshold=None):
     """The bash tool's "HSM Suitability" rule: resident and true size > ~100 MiB."""
-    return info.state == ON_DISK and info.true_bytes > HEURISTIC_THRESHOLD
+    if threshold is None:
+        threshold = settings.heuristic_threshold()
+    return info.state == ON_DISK and info.true_bytes > threshold

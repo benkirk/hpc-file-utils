@@ -3,10 +3,7 @@
 import os
 from typing import NamedTuple
 
-from hpc_file_utils.hsm import PROG
-
-DEFAULT_ROOTS = "/glade/campaign/ /gpfs/csfs1/"
-DEFAULT_LOG_DIR = "/glade/u/CS_HSM/requests"
+from hpc_file_utils.hsm import PROG, settings
 
 
 class Target(NamedTuple):
@@ -18,12 +15,8 @@ class PathError(Exception):
     """A bad command-line path: the message is for the user; exit status 1."""
 
 
-def campaign_roots():
-    return os.environ.get("GLADE_HSM_ROOTS", DEFAULT_ROOTS).split()
-
-
 def in_campaign(path, roots=None):
-    return any(path.startswith(r) for r in (roots or campaign_roots()))
+    return any(path.startswith(r) for r in (roots or settings.campaign_roots()))
 
 
 def in_cold_storage(path):
@@ -57,10 +50,6 @@ def resolve_all(args, progname=PROG, roots=None):
     return out
 
 
-def log_dir():
-    return os.environ.get("log_dir", DEFAULT_LOG_DIR)
-
-
 def writable_log_dir():
-    d = log_dir()
+    d = settings.log_dir()
     return d if os.path.isdir(d) and os.access(d, os.W_OK) else None
