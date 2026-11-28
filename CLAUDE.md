@@ -45,6 +45,11 @@ is the map of all of them.
 - One step, one commit. Commit, push and open a pull request only when the user asks.
 - A pull request body says what changed for a user, what was tested where, and what was not
   verified (for example "nothing ran on Derecho").
+- **The repository is public.** Nothing learned from a look-up on GLADE goes into a commit, a
+  pull request or a comment as found: no other users' names, internal hostnames or log
+  contents. Report it as a fact ("every sampled log matched").
+- Another session may be at work in the main checkout. Do work that needs a different commit
+  in a git worktree, and name commits by SHA.
 
 ## Walk tools
 
@@ -95,6 +100,8 @@ authority.
   larger or longer than the one-node test job, and before expediting one.
 - Poll with `/opt/pbs/bin/qstat` (the default `qstat` is a cache) no more often than every
   30 s, and wait for a job to appear before waiting for it to end.
+- Read-only look-ups on a login node need no OK: a system header, a policy file, the names
+  and line shapes of logs. A job, a write, or a read of many files' data does.
 - **Confirm each deletion on GLADE with the user right before it runs.**
 - Reading a file on campaign storage moves its atime, which the HSM policy and the scans read:
   no bulk reads of other groups' trees without an OK.

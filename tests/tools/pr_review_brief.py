@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The brief a PR review starts from: the PR, its checks and diff, and what to read first.
 
-    tests/tools/pr_review_brief.py 38                  # the brief, to stdout
+    tests/tools/pr_review_brief.py 38                  # the brief, to stdout: the PR, its
+                                                       # checks and comments, what to read
     tests/tools/pr_review_brief.py 38 --json           # the same as one object
     tests/tools/pr_review_brief.py --paths a.py b.md   # the reading list alone, no gh
 
@@ -30,6 +31,11 @@ PROTOCOL_PREFIXES = (WALK + "common/manager.py", WALK + "common/worker.py",
 # What the shared install on glade, and the PBS jobs that source it, run (deploy/README.md).
 DEPLOYED_PREFIXES = ("hpc_file_utils/", "deploy/", "etc/", "sync/", "scans/", "pyproject.toml",
                      "conda-env", "Makefile")
+# Installed by the next update, but not something the install exposes or smoke-tests yet: no
+# `make update` is due for these alone.
+NOT_EXPOSED = {HSM: "glade_hsm2 joins deploy/Makefile's TOOLS in its Phase 5"}
+MOSTLY_NEW = (300, 10)    # at least this many added lines, and this many times the deleted ones
+COMMENT_LINES = 6         # lines of each PR comment the brief shows
 # One fact kept on both sides (thresholds, GPFS bits, default paths, the request format): a
 # change to one side is read against the other's files.
 TWIN_SIDES = (
@@ -141,7 +147,8 @@ MAX_PR_RANGE = 20   # "#25-#30" is a run of PRs; "#30 - 2026" is a PR and a year
 
 
 def memory_lines(number, index, *, branch="", cited=()):
-    """Index lines naming ``#<number>``, the head *branch* or a *cited* PR; [] without an index.
+    """Index lines naming ``#<number>`` (or ``PR <number>``), the head *branch* or a *cited*
+    PR; [] without an index.
 
     A PR on its first review has no line of its own, so the branch and the PRs its body cites
     are what lead to the memory of the work it builds on. A line may name a run of PRs by its
@@ -152,7 +159,7 @@ def memory_lines(number, index, *, branch="", cited=()):
     except OSError:
         return []
     numbers = {int(number)} | {int(n) for n in cited}
-    needle = re.compile(r"#(?:%s)\b" % "|".join(str(n) for n in sorted(numbers)))
+    needle = re.compile(r"(?:#|\bPR )(?:%s)\b" % "|".join(str(n) for n in sorted(numbers)))
 
     def in_a_range(line):
         return any(int(a) <= n <= int(b) for a, b in _PR_RANGE.findall(line)
@@ -176,24 +183,54 @@ def pr_brief(number):
     """Everything the review reads first; ``pr`` is None without gh."""
     brief = {"number": int(number), "pr": None, "checks": [], "changed": [], "diff": ""}
     raw = _run(["gh", "pr", "view", str(number), "--json", "title,body,baseRefName,headRefName,"
-                "isDraft,state,mergeCommit,additions,deletions,url,commits,files"])
+                "headRefOid,isDraft,state,mergeCommit,additions,deletions,url,commits,files,"
+                "comments"])
     if raw is None:
         return brief
     pr = json.loads(raw)
     pr["commits"] = [{"sha": c["oid"][:7], "title": c["messageHeadline"]}
                      for c in pr.get("commits", [])]
+    pr["comments"] = [{"author": (c.get("author") or {}).get("login", "?"),
+                       "at": (c.get("createdAt") or "")[:16].replace("T", " "),
+                       "body": c.get("body") or ""} for c in pr.get("comments", [])]
+    pr["head"] = (pr.get("headRefOid") or "")[:7]
     brief["pr"] = pr
     checks = _run(["gh", "pr", "checks", str(number)], any_exit=True) or ""   # exits 1 on a failure
-    brief["checks"] = [{"name": f[0], "status": f[1]}
-                       for f in (line.split("\t") for line in checks.splitlines()) if len(f) > 1]
+    brief["checks"] = parse_checks(checks)
+    brief["reruns"] = []
+    for run in sorted({c["run"] for c in brief["checks"] if c["run"]}):
+        seen = _run(["gh", "run", "view", run, "--json", "attempt"])
+        attempt = json.loads(seen).get("attempt", 1) if seen else 1
+        if attempt > 1:
+            brief["reruns"].append({"run": run, "attempt": attempt})
     brief["changed"] = [f["path"] for f in pr.get("files", [])]
     merged = (pr.get("mergeCommit") or {}).get("oid")
     if merged:   # main takes squash merges, and the head branch may be gone
         brief["diff"] = "%s^..%s" % (merged[:7], merged[:7])
     else:
+        # by commit, not by branch name: the owner may push, or delete the branch, mid-review
         _run(["git", "fetch", "-q", "origin", pr["headRefName"], pr["baseRefName"]])
-        brief["diff"] = "origin/%s...origin/%s" % (pr["baseRefName"], pr["headRefName"])
+        brief["diff"] = "origin/%s...%s" % (pr["baseRefName"], pr["head"] or
+                                             "origin/" + pr["headRefName"])
     return brief
+
+
+_RUN_LINK = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?")
+
+
+def parse_checks(text):
+    """``[{name, status, run, job}]`` from `gh pr checks`: tab-separated, the link among the
+    later fields (a line may end in an empty one)."""
+    out = []
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if len(fields) < 2:
+            continue
+        link = _RUN_LINK.search(line)
+        out.append({"name": fields[0], "status": fields[1],
+                    "run": link.group(1) if link else "",
+                    "job": (link.group(2) or "") if link else ""})
+    return out
 
 
 def assemble(brief, index=None):
@@ -203,8 +240,10 @@ def assemble(brief, index=None):
     brief["skills"] = skills_for_paths(changed)
     brief["twins"] = twins_for_paths(changed)
     brief["protocol"] = [p for p in changed if p.startswith(PROTOCOL_PREFIXES)]
-    brief["deployed"] = [p for p in changed
-                         if p.startswith(DEPLOYED_PREFIXES) and not _under_tests(p)]
+    installed = [p for p in changed if p.startswith(DEPLOYED_PREFIXES) and not _under_tests(p)]
+    brief["deployed"] = [p for p in installed if not p.startswith(tuple(NOT_EXPOSED))]
+    brief["not_exposed"] = sorted({NOT_EXPOSED[k] for p in installed for k in NOT_EXPOSED
+                                   if p.startswith(k)})
     pr = brief.get("pr") or {}
     brief["memory"] = memory_lines(
         brief["number"], index or memory_index(), branch=pr.get("headRefName") or "",
@@ -225,14 +264,38 @@ def report(brief, out=None):
         say("  %s -> %s, +%d -%d, %d commits, %s" % (
             pr["headRefName"], pr["baseRefName"], pr["additions"], pr["deletions"],
             len(pr["commits"]), pr["url"]))
-        say("  git diff %s\n" % brief["diff"])
-        say("Commits:")
+        say("  git diff %s" % brief["diff"])
+        if pr.get("head") and pr["state"].lower() == "open":
+            say("  head %s: read it in a worktree pinned there"
+                " (git worktree add --detach <dir> %s)" % (pr["head"], pr["head"]))
+        least, ratio = MOSTLY_NEW
+        if pr["additions"] >= least and pr["additions"] >= ratio * pr["deletions"]:
+            say("  mostly new code: read the files in that worktree; the diff is for the"
+                " changed ones")
+        say("\nCommits:")
         for c in pr["commits"]:
             say("  %s %s" % (c["sha"], c["title"]))
         say("\nChecks:")
         for c in brief["checks"] or [{"name": "(none reported)", "status": ""}]:
             say("  %-8s %s" % (c["status"], c["name"]))
+            if c["status"] == "fail" and c.get("run"):
+                say("           gh run view %s%s --log-failed" % (
+                    c["run"], " --job " + c["job"] if c.get("job") else ""))
+        for r in brief.get("reruns", []):
+            say("  run %s is on attempt %d: what failed before the rerun is in"
+                " `gh run view %s --attempt 1 --log-failed`" % (r["run"], r["attempt"], r["run"]))
         say("\nBody:\n%s\n" % (pr["body"] or "(empty)").rstrip())
+        if pr.get("comments"):
+            say("Comments (%d; all of each: gh pr view %d --comments):" % (
+                len(pr["comments"]), brief["number"]))
+            for c in pr["comments"]:
+                lines = [ln for ln in c["body"].splitlines() if ln.strip()]
+                say("  %s, %s:" % (c["author"], c["at"]))
+                for ln in lines[:COMMENT_LINES]:
+                    say("      %s" % ln[:200])
+                if len(lines) > COMMENT_LINES:
+                    say("      (+%d more lines)" % (len(lines) - COMMENT_LINES))
+            say()
         say("Files:")
         for f in pr.get("files", []):
             say("  +%-4d -%-4d %s" % (f["additions"], f["deletions"], f["path"]))
@@ -265,6 +328,8 @@ def report(brief, out=None):
     if brief["deployed"]:
         say("\nDeploy: the shared install runs %d of these paths; say whether csgteam's"
             " `make update` is due on both hosts (deploy/README.md)." % len(brief["deployed"]))
+    for why in brief["not_exposed"]:
+        say("\nDeploy: installed but not exposed yet (%s); no update is due for it." % why)
     if brief["memory"]:
         say("\nMemory index lines naming this PR, its branch or a PR it cites:")
         for line in brief["memory"]:

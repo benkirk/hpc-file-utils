@@ -452,6 +452,71 @@ def test_tests_and_docs_are_not_what_the_install_runs():
     assert made["skills"] == ["unplanned-city-sweep"]
 
 
+def test_installed_but_not_exposed_paths_ask_for_no_update(capsys):
+    made = brief.assemble({"number": 0, "pr": None, "checks": [], "diff": "", "changed": [
+        "hpc_file_utils/hsm/scan.py", "hpc_file_utils/hsm/tests/test_scan.py"]})
+    assert made["deployed"] == [] and len(made["not_exposed"]) == 1
+    assert brief.main(["--paths", "hpc_file_utils/hsm/scan.py", "pyproject.toml"]) == 0
+    out = capsys.readouterr().out
+    assert "the shared install runs 1 of these paths" in out
+    assert "installed but not exposed yet (glade_hsm2 joins" in out
+
+
+def test_checks_carry_the_run_and_job_their_link_names():
+    text = ("Run Test Suite (ubuntu-latest)\tfail\t10m7s\t"
+            "https://github.com/o/r/actions/runs/461604/job/14102\t\n"
+            "GitGuardian Security Checks\tpass\t1s\thttps://dashboard.gitguardian.com\t\n"
+            "\n")
+    assert brief.parse_checks(text) == [
+        {"name": "Run Test Suite (ubuntu-latest)", "status": "fail", "run": "461604",
+         "job": "14102"},
+        {"name": "GitGuardian Security Checks", "status": "pass", "run": "", "job": ""}]
+
+
+def _a_pr(**over):
+    pr = {"title": "hsm: phase 1", "isDraft": False, "state": "OPEN", "headRefName": "phase1",
+          "baseRefName": "main", "head": "832c426", "additions": 2550, "deletions": 12,
+          "url": "https://example.org/pull/38", "body": "See the comment below.",
+          "commits": [{"sha": "832c426", "title": "review fixes"}],
+          "files": [{"path": "hpc_file_utils/hsm/scan.py", "additions": 258, "deletions": 0}],
+          "comments": [{"author": "someone", "at": "2026-11-28 15:19",
+                        "body": "\n".join("line %d" % i for i in range(1, 10))}]}
+    pr.update(over)
+    made = {"number": 38, "pr": pr, "diff": "origin/main...832c426", "reruns": [],
+            "checks": [], "changed": [f["path"] for f in pr["files"]]}
+    return made
+
+
+def test_the_brief_shows_comments_the_pinned_head_and_that_the_pr_is_mostly_new(capsys, tmp_path):
+    brief.report(brief.assemble(_a_pr(), index=tmp_path / "absent.md"))
+    out = capsys.readouterr().out
+    assert "git diff origin/main...832c426" in out
+    assert "git worktree add --detach <dir> 832c426" in out and "mostly new code" in out
+    assert "Comments (1; all of each: gh pr view 38 --comments):" in out
+    assert "someone, 2026-11-28 15:19:\n      line 1\n" in out
+    assert "line %d" % brief.COMMENT_LINES in out and "(+3 more lines)" in out
+    assert "line %d" % (brief.COMMENT_LINES + 1) not in out
+
+
+def test_a_small_change_or_a_merged_pr_gets_no_worktree_advice(capsys, tmp_path):
+    made = _a_pr(additions=40, deletions=30, state="MERGED", comments=[])
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
+    out = capsys.readouterr().out
+    assert "worktree" not in out and "mostly new" not in out and "Comments" not in out
+
+
+def test_a_failed_check_and_a_rerun_say_how_to_read_them(capsys, tmp_path):
+    made = _a_pr()
+    made["checks"] = [{"name": "Run Test Suite", "status": "fail", "run": "461604", "job": "14102"},
+                      {"name": "Unit Tests", "status": "pass", "run": "461604", "job": "14103"}]
+    made["reruns"] = [{"run": "461604", "attempt": 2}]
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
+    out = capsys.readouterr().out
+    assert "gh run view 461604 --job 14102 --log-failed" in out
+    assert out.count("--log-failed") == 2
+    assert "run 461604 is on attempt 2" in out and "--attempt 1 --log-failed" in out
+
+
 def test_memory_lines_match_the_pr_its_branch_and_the_prs_it_cites(tmp_path):
     index = _plant(tmp_path, "MEMORY.md", "- [A](a.md) — built in #55\n"
                    "- [B](b.md) — #5 and #558\n- [C](c.md) — branch glade_hsm2-phase1\n"
@@ -460,6 +525,12 @@ def test_memory_lines_match_the_pr_its_branch_and_the_prs_it_cites(tmp_path):
     assert brief.cited_prs(pr) == [53, 7]
     lines = brief.memory_lines(55, index, branch="glade_hsm2-phase1", cited=brief.cited_prs(pr))
     assert [line[3] for line in lines] == ["A", "C", "D"]
+
+
+def test_memory_lines_match_a_pr_written_without_its_hash(tmp_path):
+    index = _plant(tmp_path, "MEMORY.md", "- [A](a.md) — PR 38 reviewed at 3c13af2\n"
+                   "- [B](b.md) — PR 380 and step 38\n- [C](c.md) — PR #38 merged\n")
+    assert [line[3] for line in brief.memory_lines(38, index)] == ["A", "C"]
 
 
 def test_memory_lines_read_a_run_of_prs_by_its_ends(tmp_path):
