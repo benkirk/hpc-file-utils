@@ -3,6 +3,8 @@
 import os
 from typing import NamedTuple
 
+from hpc_file_utils.hsm import PROG
+
 DEFAULT_ROOTS = "/glade/campaign/ /gpfs/csfs1/"
 DEFAULT_LOG_DIR = "/glade/u/CS_HSM/requests"
 
@@ -29,7 +31,7 @@ def in_cold_storage(path):
     return "/COLD_STORAGE" in path
 
 
-def resolve(arg, progname="glade_hsm2", roots=None):
+def resolve(arg, progname=PROG, roots=None):
     """Target for a command-line argument, or raise PathError (bash's messages)."""
     if os.path.isdir(arg):
         path, is_dir = os.path.realpath(arg), True
@@ -44,7 +46,7 @@ def resolve(arg, progname="glade_hsm2", roots=None):
     return Target(path, is_dir)
 
 
-def resolve_all(args, progname="glade_hsm2", roots=None):
+def resolve_all(args, progname=PROG, roots=None):
     """Targets for args, in order, duplicates dropped."""
     seen, out = set(), []
     for a in args:

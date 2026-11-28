@@ -143,3 +143,23 @@ def test_unknown_request_line_with_a_readable_filelist(capsys, cold):
     rc, out, _ = run(capsys, "status", str(run1))
     assert rc == 0
     assert "(listed files): queued" in out
+
+
+@pytest.mark.parametrize("mode", ["status", "inspect", "recall"])
+def test_an_unreadable_directory_is_the_same_record_in_every_mode(capsys, cold, mode):
+    """context.Context.readable_dir: one line on stdout, one JSON record, in every mode."""
+    if os.geteuid() == 0:
+        pytest.skip("root can read everything")
+    run1, logs = cold
+    sub = run1 / "sub"
+    os.chmod(sub, 0)
+    try:
+        rc, out, _ = run(capsys, mode, "-f", str(sub))
+        assert f"cannot read {sub}: check its permissions" in out
+        rc, out, _ = run(capsys, mode, "-f", "--json", str(sub))
+    finally:
+        os.chmod(sub, 0o755)
+    (rec,) = [r for r in json.loads(out)["results"] if r.get("type") == "dir"]
+    assert (rec["path"], rec["error"]) == (str(sub), "unreadable")
+    assert rc == (1 if mode == "recall" else 0)      # status/inspect report it and go on
+    assert os.listdir(logs) == []
