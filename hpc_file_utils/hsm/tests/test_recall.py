@@ -210,3 +210,36 @@ def test_unreadable_target_is_an_error(capsys, cold, answer):
         os.chmod(run1 / "a", 0o755)
     assert rc == 1 and "cannot read" in out
     assert os.listdir(logs) == []
+
+
+@pytest.mark.parametrize("signame", ["SIGTERM", "SIGHUP"])
+def test_a_hangup_or_terminate_at_the_prompt_leaves_nothing(cold, tmp_path, signame):
+    """#40 review F2: SIGHUP/SIGTERM become SystemExit, so the temporary list is removed.
+    The answer 'terminal' is a FIFO nobody writes: recall blocks at the prompt."""
+    import signal
+    import subprocess
+    import sys
+    import time
+    run1, logs, _ = cold
+    fifo = tmp_path / "tty"
+    os.mkfifo(fifo)
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))))
+    env = dict(os.environ, GLADE_HSM_TTY=str(fifo),
+               PYTHONPATH=repo + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    p = subprocess.Popen([sys.executable, "-m", "hpc_file_utils.hsm", "recall", str(run1)],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not any(n.startswith(".recall-") for n in os.listdir(logs)):
+            assert p.poll() is None and time.monotonic() < deadline, p.communicate()
+            time.sleep(0.05)
+        time.sleep(0.5)                       # let it reach the prompt
+        sig = getattr(signal, signame)
+        p.send_signal(sig)
+        out, err = p.communicate(timeout=30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode == 128 + sig, (out, err)
+    assert os.listdir(logs) == []

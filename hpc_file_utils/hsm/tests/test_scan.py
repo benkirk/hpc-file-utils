@@ -214,3 +214,33 @@ def test_offline_sink_gets_what_collect_offline_keeps(tmp_path, threads, monkeyp
 
     t = scan(str(root), threads=threads, collect_offline=True, offline_sink=sink)
     assert sorted(got) == sorted(t.offline_paths) == sorted(want)
+
+
+@pytest.mark.parametrize("threads", [1, 3])
+def test_a_failing_sink_past_the_bound_aborts_the_scan(tmp_path, monkeypatch, threads):
+    """#40 review F1: a write error on the recall list while the lister classifies its own
+    batch (the queue full) is not an unreadable directory: scan() raises, rather than
+    return a short count with the rest of the directory dropped."""
+    import errno
+    import time
+    from hpc_file_utils.hsm import scan as scan_mod
+    root = tmp_path.resolve()
+    for f in range(400):
+        sparse(root / f"off{f:03d}", 200 * MiB)
+    real_classify = scan_mod.classify
+
+    def slow(path, gpfs=None):
+        time.sleep(0.0002)
+        return real_classify(path, gpfs)
+
+    monkeypatch.setattr(scan_mod, "classify", slow)
+    monkeypatch.setattr(scan_mod, "BATCH", 4)
+    calls = []
+
+    def sink(paths):
+        calls.append(len(paths))
+        if len(calls) == 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(OSError, match="No space left"):
+        scan(str(root), threads=threads, offline_sink=sink)

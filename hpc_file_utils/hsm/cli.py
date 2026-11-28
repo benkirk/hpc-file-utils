@@ -6,6 +6,7 @@ glade_hsm. See hpc_file_utils/hsm/README.md.
 
 import argparse
 import json
+import signal
 import sys
 
 from hpc_file_utils.hsm import recall as rc_
@@ -106,6 +107,24 @@ Usage: {PROG} inspect <dirname(s)>
 }
 
 
+EXIT_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
+
+
+def _exit_on_signals():
+    """Make SIGHUP and SIGTERM raise SystemExit(128 + signal) in the main thread, as Ctrl-C
+    raises KeyboardInterrupt, so a recall's temporary list is removed on the way out (by
+    default these signals kill the process at once and leave it in the request directory).
+    Returns the previous handlers, for _restore_signals()."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+    return {sig: signal.signal(sig, handler) for sig in EXIT_SIGNALS}
+
+
+def _restore_signals(previous):
+    for sig, h in previous.items():
+        signal.signal(sig, h)
+
+
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-f", "--force", action="store_true",
@@ -169,7 +188,11 @@ def main(argv=None):
                      verbose=args.verbose, json=args.json, readable=args.readable)
     try:
         if args.mode == "recall":
-            rc = rc_.do_recall(ctx, targets, force=args.force)
+            previous = _exit_on_signals()
+            try:
+                rc = rc_.do_recall(ctx, targets, force=args.force)
+            finally:
+                _restore_signals(previous)
         elif args.mode == "status":
             rc = st.do_status(ctx, targets)
         else:

@@ -298,13 +298,17 @@ class RecallList:
             self._f.close()
 
     def discard(self):
-        if not self._f.closed:
-            self._f.close()
-        if not self.committed:
-            try:
-                os.unlink(self.path)
-            except FileNotFoundError:
-                pass
+        try:
+            if not self._f.closed:
+                self._f.close()        # may raise again if the flush failed (ENOSPC, ...)
+        except OSError:
+            pass
+        finally:
+            if not self.committed:
+                try:
+                    os.unlink(self.path)
+                except FileNotFoundError:
+                    pass
 
     def __enter__(self):
         return self

@@ -258,3 +258,34 @@ def test_files_label_ignores_order_and_duplicates():
 def test_user_name_is_the_real_user():
     import pwd
     assert rq.user_name() == pwd.getpwuid(os.getuid()).pw_name
+
+
+def test_a_list_that_cannot_be_flushed_is_removed(logs):
+    """#40 review F2: a failed flush (ENOSPC) made discard() raise before its unlink."""
+    import errno
+
+    class Full:
+        def __init__(self, f):
+            self.f, self.closed = f, False
+
+        def write(self, data):
+            return len(data)
+
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def fileno(self):
+            return self.f.fileno()
+
+        def close(self):
+            if not self.closed:
+                self.closed = True
+                self.f.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(OSError, match="No space left"):
+        with rq.RecallList(str(logs)) as rl:
+            rl._f = Full(rl._f)
+            rl.add(["/c/x"])
+            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+    assert os.listdir(logs) == []

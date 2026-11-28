@@ -200,30 +200,46 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
         if offline:
             offline_sink(offline)
 
+    def unreadable(d, exc):
+        totals.unreadable_dirs += 1
+        if len(totals.error_messages) < MAX_ERROR_MESSAGES:
+            totals.error_messages.append(f"{d}: {exc.strerror}")
+
     def list_dir(d, subdirs):
+        # Only the directory's own errors (opening it, reading the next entry) count as an
+        # unreadable directory. The batch the lister classifies itself runs outside those
+        # handlers: an OSError there (from offline_sink: the recall list cannot be written)
+        # must reach failures and abort the scan, not cut this listing short.
         batch = []
         try:
-            with os.scandir(d) as it:
-                totals.dirs += 1
-                for e in it:
-                    try:
-                        if e.is_dir(follow_symlinks=False):
-                            subdirs.append(e.path)
-                            continue
-                        if not e.is_file(follow_symlinks=False):
-                            continue              # symlinks, fifos, ...: not counted
-                    except OSError as exc:
-                        totals.error(f"{e.path}: {exc.strerror}")
-                        continue
-                    batch.append(e.path)
-                    if len(batch) >= BATCH:
-                        if not queue.put_files(batch):
-                            classify_files(batch)     # enough wait already: do it here
-                        batch = []
+            it = os.scandir(d)
         except OSError as exc:
-            totals.unreadable_dirs += 1
-            if len(totals.error_messages) < MAX_ERROR_MESSAGES:
-                totals.error_messages.append(f"{d}: {exc.strerror}")
+            unreadable(d, exc)
+            return
+        with it:
+            totals.dirs += 1
+            while True:
+                try:
+                    e = next(it, None)
+                except OSError as exc:
+                    unreadable(d, exc)
+                    break
+                if e is None:
+                    break
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        subdirs.append(e.path)
+                        continue
+                    if not e.is_file(follow_symlinks=False):
+                        continue              # symlinks, fifos, ...: not counted
+                except OSError as exc:
+                    totals.error(f"{e.path}: {exc.strerror}")
+                    continue
+                batch.append(e.path)
+                if len(batch) >= BATCH:
+                    if not queue.put_files(batch):
+                        classify_files(batch)     # enough wait already: do it here
+                    batch = []
         classify_files(batch)                  # the remainder: this thread does it
 
     while True:

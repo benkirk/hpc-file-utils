@@ -108,7 +108,8 @@ Recalls normally start within about 30 minutes of a request; follow them with: g
   bash's own label, which bash `status` searches for. A file request is labelled by the
   hash of its sorted list.
 - The list is built while scanning under a dot-name (`.recall-XXXXXXXX`), which the service
-  ignores, and removed again if you decline, it fails or you interrupt it.
+  ignores, and removed again if you decline, it fails, or you interrupt it (Ctrl-C, a
+  hang-up or a terminate signal).
 - On `y` the `.log` is written first, then the list is renamed to `.filelist`. The service
   picks up only `*.filelist`, appends its status lines to the matching `.log`, and then
   moves both to `completed/`, which needs the `.log` to exist.
