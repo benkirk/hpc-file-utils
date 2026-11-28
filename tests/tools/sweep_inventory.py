@@ -64,7 +64,7 @@ SHARED_HOMES = {}
 # (helper, pattern, the tree it is the helper for). Add a pattern in the PR that lifts a helper,
 # so its remaining call sites show.
 HELPER_HOMES = (WALK + "common/formatting.py", WALK + "common/log.py", WALK + "common/rankfile.py",
-                WALK + "common/worker.py", WALK + "common/stats.py")
+                WALK + "common/worker.py", WALK + "common/stats.py", HSM + "settings.py")
 HELPER_BYPASS = (
     ("formatting.format_size", re.compile(r"^\s*(?:import|from)\s+humanfriendly\b", re.M), WALK),
     ("formatting.format_date", re.compile(r"\.strftime\("), WALK),
@@ -72,6 +72,7 @@ HELPER_BYPASS = (
      re.compile(r"file=sys\.stderr|sys\.stderr\.write\("), WALK),
     ("worker.rank_file", re.compile(r"\bRankFile\("), WALK),
     ("stats.uid_name / gid_name", re.compile(r"\b(?:getpwuid|getgrgid)\("), WALK),
+    ("hsm settings (environment reads)", re.compile(r"\bos\.(?:environ|getenv)\b"), HSM),
 )
 # Sites that keep their own spelling on purpose, by (helper, file): ranked last, with the reason.
 BYPASS_BY_DESIGN = {
@@ -79,6 +80,8 @@ BYPASS_BY_DESIGN = {
         "parse_size, the other direction: a size option is read where the options are",
     ("formatting.format_date", WALK + "common/filters.py"):
         "a time to the minute, for the banner's filter lines",
+    ("hsm settings (environment reads)", HSM + "requests.py"):
+        "user_name: $USER only when the uid has no passwd entry, not a setting",
 }
 BYPASS_SKIP = ()
 # twin-facts: one fact written in several files, often in two languages. (fact, homes), a home
@@ -86,11 +89,11 @@ BYPASS_SKIP = ()
 # equals `100*1024*1024-10`. Add a row in the PR that writes a fact a second time.
 TWINS = (
     ("HSM size-heuristic threshold, bytes", (
-        (HSM + "classify.py", r'HSM_THRESHOLD_SIZE_CHECK",\s*(.+?)\)\)'),
+        (HSM + "settings.py", r"^DEFAULT_THRESHOLD = (.+)$"),
         (SCANNER, r"HSM_THRESHOLD_SIZE_CHECK',\s*(.+?)\)\)"),
         (BASH_HSM, r"HSM_THRESHOLD_SIZE_CHECK=\$\(\(\s*(.+?)\s*\)\)"))),
     ("GPFS block size", (
-        (HSM + "classify.py", r'GPFS_BLOCKSIZE",\s*(\d+)'),
+        (HSM + "settings.py", r"^DEFAULT_BLOCKSIZE = (\d+)"),
         (SCANNER, r"GPFS_BLOCKSIZE',\s*(\d+)"),
         (BASH_HSM, r"GPFS_BLOCKSIZE=(\d+)"))),
     ("GPFS offline bit", (
@@ -103,13 +106,13 @@ TWINS = (
         (HSM + "classify.py", r"^ON_DISK, MIGRATED, PREMIGRATED = (.+)$"),
         (SCANNER, r"^ON_DISK, MIGRATED, PREMIGRATED = (.+)$"))),
     ("libgpfs path", (
-        (HSM + "gpfs.py", r'^DEFAULT_LIBGPFS = "(.+?)"'),
+        (HSM + "settings.py", r'^DEFAULT_LIBGPFS = "(.+?)"'),
         (SCANNER, r"GLADE_HSM_LIBGPFS', '(.+?)'"))),
     ("Campaign Storage roots", (
-        (HSM + "paths.py", r'^DEFAULT_ROOTS = "(.+?)"'),
+        (HSM + "settings.py", r'^DEFAULT_ROOTS = "(.+?)"'),
         (BASH_HSM, r"GLADE_HSM_ROOTS:-(.+?)\}"))),
     ("HSM request directory", (
-        (HSM + "paths.py", r'^DEFAULT_LOG_DIR = "(.+?)"'),
+        (HSM + "settings.py", r'^DEFAULT_LOG_DIR = "(.+?)"'),
         (BASH_HSM, r"log_dir:-(.+?)\}"))),
     ("HFU_MPI=auto means the host's MPI on", (
         ("Makefile", r"HFU_MPI_MODE := \$\(if \$\(filter (\w+),\$\(NCAR_HOST\)\),host,conda\)"),

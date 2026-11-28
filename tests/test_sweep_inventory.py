@@ -615,3 +615,14 @@ def test_the_paths_claude_md_and_the_skills_cite_exist():
             if not any((REPO / base / cited).exists() for base in BASES) and not _awaited(cited):
                 missing.append("%s: %s" % (guide, cited))
     assert missing == []
+
+
+def test_helper_bypass_finds_an_environment_read_outside_hsm_settings(tmp_path):
+    hsm = inv.HSM
+    stray = _plant(tmp_path, hsm + "scan.py", "import os\nlimit = os.environ.get('X')\n")
+    home = _plant(tmp_path, hsm + "settings.py", "def roots():\n    return os.environ['R']\n")
+    walk = _plant(tmp_path, inv.WALK + "tool.py", "x = os.environ.get('HOME')\n")
+    patterns = tuple(p for p in inv.HELPER_BYPASS if p[2] == hsm)
+    rows = inv.helper_bypass([stray, home, walk], homes=(home.as_posix(),), patterns=patterns,
+                             by_design={}, skip=())
+    assert [(Path(r["file"]).name, r["line"]) for r in rows] == [("scan.py", 2)]
