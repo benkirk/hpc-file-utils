@@ -41,7 +41,7 @@ HSM = "hpc_file_utils/hsm/"
 BASH_HSM = "tools/glade_hsm/glade_hsm"
 SCANNER = "tools/glade_hsm/libexec/glade_hsm_scan_filelist.py"
 # Paths a pull request not yet merged brings: a table may name them before the tree has them.
-PENDING = {HSM: "#38"}
+PENDING = {}       # e.g. {HSM: "#38"} while #38 was open
 # The reports themselves, their test, the skills and the ledger name what they look for.
 SELF = ("tests/tools/", "tests/test_sweep_inventory.py", ".claude/",
         "docs/UNPLANNED_CITY_LEDGER.md")

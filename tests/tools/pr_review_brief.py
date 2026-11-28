@@ -43,7 +43,7 @@ TWIN_SIDES = (
     (BASH_HSM, (HSM + "classify.py", HSM + "gpfs.py", HSM + "paths.py", HSM + "requests.py")),
 )
 # Paths a pull request not yet merged brings: the tables may name them before the tree has them.
-PENDING = {HSM: "#38"}
+PENDING = {}       # e.g. {HSM: "#38"} while #38 was open
 
 #: (path prefixes, the CLAUDE.md section and rule to re-read, the documents it names)
 READING = (
