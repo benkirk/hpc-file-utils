@@ -22,13 +22,15 @@ a finding is a logic gap, a missing proof or a piece that will be copied, never 
 ```sh
 tests/tools/pr_review_brief.py N          # PR, commits, checks, body, comments, files, reading
 tests/tools/pr_review_brief.py N --json
-git worktree add --detach <dir> <head>    # the line the brief prints: the reviewed commit
+git -C <review worktree> switch --detach <head>   # the line the brief prints
 ```
 
-**Read in that worktree, never in the shared checkout.** The shared checkout holds the user's
-uncommitted hand-offs and may be the PR owner's own session, which moves its head and its
-remote refs while it works. The worktree pins the commit the review covers; name commits by
-SHA, not by branch.
+**Read in the review worktree, never in the shared checkout.** The shared checkout holds the
+user's uncommitted hand-offs and may be the PR owner's own session, which moves its head and
+its remote refs while it works. The worktree pins the commit the review covers; name commits
+by SHA, not by branch. One review worktree is kept beside the checkout and re-pinned for each
+review, because its environment takes minutes to build (step 6): the brief prints the command
+for the one it finds, or the `git worktree add --detach` that makes the first.
 
 Then, before reading any code:
 
@@ -46,15 +48,21 @@ Then, before reading any code:
   repeated?".
 - **When it prints a `Twins:` line,** open the other side's files it names beside the diff.
 - **When it prints a `Derecho:` line, submit the test job now,** without asking, so it has
-  finished by the time the report is written. The Derecho test copy is a plain tree, not a
-  clone, and it mirrors the head under review (that is what `--delete` is for):
+  finished by the time the report is written. The review has its own copy on Derecho
+  scratch: a plain tree, not a clone, that mirrors the head under review and keeps its own
+  environment (the first run there builds it, several minutes):
 
   ```sh
-  copy=/glade/derecho/scratch/$USER/hfu-test
-  rsync -a --delete --exclude .git --exclude 'conda-env*' --exclude logs --exclude __pycache__ \
+  copy=$(ssh derecho 'echo /glade/derecho/scratch/$USER/hfu-review')   # the remote user's
+  rsync -a --delete --backup --backup-dir="$copy.replaced/$(date +%F-%H%M%S)" \
+        --exclude .git --exclude 'conda-env*' --exclude logs --exclude __pycache__ \
         <review worktree>/ derecho:$copy/
   ssh derecho "cd $copy && make test-pbs"      # run in the background; it returns when the job ends
   ```
+
+  **Never mirror into `hfu-test`.** That is the working test copy: it holds run output that
+  is not in the repository, and another session may be running from it. The mirror deletes
+  nothing: what the head no longer has is moved aside, into `hfu-review.replaced` beside it.
 
   The job is one node for at most 30 minutes; its output is the newest file in the copy's
   `logs/`. If `ssh derecho` wants an interactive login, try `ssh casper ssh derecho`; if
@@ -135,6 +143,10 @@ Trace each one that applies, and say which did not.
   syntax and standard library; GNU and BSD userlands (`find`, `stat`, `date`) in shell tests.
 - **Deploy.** Does this need csgteam's `make update` on both hosts? Does it change a default
   path a `sync/` or `scans/` job leans on, or `deploy/Makefile` against its editing rules?
+- **Open leads.** The brief says how many leads the sweep ledger's Untriaged list holds and
+  shows those that name a changed path. Read the whole list, and the open sections of the
+  hand-offs the brief names: a lead the PR closes is edited in the PR, and it is a finding
+  when it is not.
 - **The PR body's own claims.** "No change in output", "the same counts as bash", "nothing
   else reads it": each is one check, and the review says which held. Read its "Not verified"
   section as a list of what this review could close.
@@ -142,7 +154,10 @@ Trace each one that applies, and say which did not.
 **An experiment settles what reading cannot** (a queue's order, a peak, a crash on an odd
 input). Keep its script in the scratchpad, run it against the review worktree, never commit
 it, and check the instrument before trusting it: a counter read outside the lock is a bug of
-the experiment's own. The report says which finding rests on one, with its numbers.
+the experiment's own, and a stand-in for an interface (a fake `scandir`) is checked again
+when the code under it changes. Give every run a time limit (`timeout 60 ...`): a harness
+that waits on a child can wait for ever. The report says which finding rests on one, with its
+numbers.
 
 ## 4. Verify the tests prove the claim
 
@@ -181,7 +196,23 @@ Then one `AskUserQuestion`, multi-select, the recommended fixes first and "None,
 last. A Derecho or Casper run that would settle a finding (the race test at 500 runs, the
 parity test on real GPFS, a tool run from the PR head) is offered here as an option with its
 size, never run unasked. Never ask while a search agent is still running: every option rests
-on finished research.
+on finished research. The question takes four options: group the findings into two or three
+picks by what they protect, keep an offered run as its own option, and end with "None".
+
+**A picked run on a login node** uses the review's copy on Derecho (step 1; mirror the head
+first). The `site` tests and a parity script read campaign storage and write only under
+scratch:
+
+```sh
+ssh derecho "cd $copy && mkdir -p logs/requests && export log_dir=$copy/logs/requests \
+  && source etc/config_env.sh && python -m pytest -m site <test paths> && bash <parity script>"
+```
+
+`log_dir` points at scratch for the whole command, whatever the tests set themselves, and
+the report says whether it was empty afterwards. Keep pytest's options as `pyproject.toml`
+has them. Until the copy has its environment, `hfu-test/conda-env-derecho/bin/python -m
+pytest`, run from the copy, imports the copy (print `hpc_file_utils.__file__` to see): good
+for tests that launch no console script, and it is what the first such run used.
 
 **The picks are also the go-ahead for the review's comments on the PR** (step 7): the one
 findings comment, and a short reply after a re-check. Say so in the question.
@@ -244,7 +275,9 @@ left. It also goes to the owner's session when that is who asked.
 Update the PR's project memory, or write one: reviewed on which date, what landed or was
 requested (SHAs), what was noted and why it was left. One index line in `MEMORY.md` says the
 same in a few words and names the PR as `#N`, so the next brief finds it. When the user merges
-while the session is open, add the squash SHA to both, and remove the review worktree. When
+while the session is open, add the squash SHA to both, and leave the review worktree detached
+for the next review. List what the review left on Derecho scratch (what the mirror
+moved aside, a scratch `log_dir`): removing them is a deletion the user confirms. When
 the review met friction with this skill or the brief, list it for the user with a proposed
 fix each: the skill grows from its use.
 
@@ -255,8 +288,9 @@ fix each: the skill grows from its use.
 - A fix lands on the PR branch, never on `main`; the PR owner merges.
 - **Read-only look-ups on a login node are part of a review:** a system header, a policy
   file, the names and line shapes of logs, with users and paths masked on the way out. Nothing
-  else runs on Derecho or Casper unless the user picked it, beyond the test job of step 1: no
-  job, no write, no bulk read of a campaign tree, no delete, no recall.
+  else runs on Derecho or Casper unless the user picked it, beyond the test job of step 1 and
+  its mirror into the review's own copy: no job, no other write, no bulk read of a campaign
+  tree, no delete, no recall.
 - The review changes nothing in the shared checkout: no checkout, no stash, and the untracked
   `docs/HANDOFF-*.md` there are the user's.
 - The bash `glade_hsm` and `glade_purge` take bug fixes only; a fix there is also an *ops*

@@ -492,10 +492,47 @@ def test_the_brief_shows_comments_the_pinned_head_and_that_the_pr_is_mostly_new(
     out = capsys.readouterr().out
     assert "git diff origin/main...832c426" in out
     assert "git worktree add --detach <dir> 832c426" in out and "mostly new code" in out
+    assert "review worktree" in out
     assert "Comments (1; all of each: gh pr view 38 --comments):" in out
     assert "someone, 2026-11-28 15:19:\n      line 1\n" in out
     assert "line %d" % brief.COMMENT_LINES in out and "(+3 more lines)" in out
     assert "line %d" % (brief.COMMENT_LINES + 1) not in out
+
+
+def test_the_review_worktree_is_re_pinned_when_there_is_one(capsys, tmp_path):
+    main = "worktree /c/repo\nHEAD aaa\nbranch refs/heads/work\n"
+    other = "worktree /c/repo-topic\nHEAD bbb\nbranch refs/heads/topic\n"
+    assert brief.review_worktree(main + "\n" + other) == ("/c/repo-review", False)
+    assert brief.review_worktree("") == ("<dir>", False)
+    pinned = "worktree /c/repo-rev\nHEAD ccc\ndetached\n"
+    assert brief.review_worktree("\n".join([main, other, pinned])) == ("/c/repo-rev", True)
+    landing = "worktree /c/repo-rev\nHEAD ccc\nbranch refs/heads/review-832c426\n"
+    assert brief.review_worktree(main + "\n" + landing) == ("/c/repo-rev", True)
+    # the main checkout is never the review's tree, detached or not
+    assert brief.review_worktree("worktree /c/repo\nHEAD aaa\ndetached\n") == ("/c/repo-review", False)
+    made = _a_pr()
+    made["worktree"] = {"path": "/c/repo-rev", "exists": True}
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
+    assert "git -C /c/repo-rev switch --detach 832c426" in capsys.readouterr().out
+
+
+def test_the_brief_shows_the_ledgers_leads_that_name_a_changed_path(capsys, tmp_path):
+    ledger = tmp_path / "ledger.md"
+    ledger.write_text("# Ledger\n\n## Metrics\n\n- not a lead: `a/b.py`\n\n## Untriaged\n\n"
+                      "Leads.\n\n- `py`: `helper()` in `a/b.py` is called\n  only by tests.\n"
+                      "- `shell`: blocks repeat under `scans/`.\n- `docs`: nothing named.\n\n"
+                      "From a review:\n\n- `py`: the queue in `c/d.py` is unbounded.\n\n"
+                      "## Entries\n\n- an entry naming `a/b.py`\n")
+    leads = brief.ledger_leads(["a/b.py", "scans/all.sh", "x.md"], ledger.read_text())
+    assert leads == {"total": 4, "naming": ["`py`: `helper()` in `a/b.py` is called only by tests.",
+                                            "`shell`: blocks repeat under `scans/`."]}
+    assert brief.ledger_leads(["a/b.py"], "") == {"total": 0, "naming": []}
+    made = {"number": 0, "pr": None, "checks": [], "changed": ["c/d.py"], "diff": ""}
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md", ledger=ledger))
+    out = capsys.readouterr().out
+    assert "Ledger: 4 untriaged leads in docs/UNPLANNED_CITY_LEDGER.md" in out
+    assert "names a changed path: `py`: the queue in `c/d.py` is unbounded." in out
+    assert "helper()" not in out
 
 
 def test_a_small_change_or_a_merged_pr_gets_no_worktree_advice(capsys, tmp_path):

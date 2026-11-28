@@ -102,7 +102,9 @@ authority.
   30 s, and wait for a job to appear before waiting for it to end.
 - Read-only look-ups on a login node need no OK: a system header, a policy file, the names
   and line shapes of logs. A job, a write, or a read of many files' data does.
-- **Confirm each deletion on GLADE with the user right before it runs.**
+- **Confirm each deletion on GLADE with the user right before it runs.** `rsync --delete`
+  is one: on Derecho scratch `hfu-test` is the working test copy, with run output that is not
+  in the repository, and a review mirrors into its own `hfu-review` (pr-review, step 1).
 - Reading a file on campaign storage moves its atime, which the HSM policy and the scans read:
   no bulk reads of other groups' trees without an OK.
 - Tests and experiments never write the real HSM request directory; point `log_dir` at scratch.
