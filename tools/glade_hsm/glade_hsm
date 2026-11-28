@@ -123,9 +123,14 @@ Usage: ${progname} status <dirname(s)> <filename(s)>
   Example:
     glade_hsm status /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE
     '/glade/campaign/cisl/csg/hsm_data/COLD_STORAGE' HSM status:
-      Total Files: 19 / Offline: 15
-      Disk Volume:  7.62 KiB
-      Total Volume: 2.25 GiB
+      Total Files: 19 [15 Offline]
+      Total Data:  7.62 KiB On Disk [2.25 GiB True Size, Accounting for Compression & HSM]
+
+  Recalled files that still have a valid tape copy are counted as
+  "Premigrated (on disk + tape)"; they are re-migrated without new tape writes.
+  For individual files, one line each:
+    glade_hsm status /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/inside_0.dat
+    /glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/inside_0.dat: [256.00MiB, migrated]
     Recall status:
     2025-08-22@08:36:44: benkirk initiated '/glade/campaign/cisl/csg/hsm_data/COLD_STORAGE' recall request
     2025-08-22@08:36:44: requested file list: '/glade/u/CS_HSM/requests/recall-benkirk-d511eab5db280cc7-2025-08-22@08:36:41.filelist'
@@ -290,44 +295,6 @@ pathname_to_label ()
 
     echo ${stub}
     return 0
-}
-
-
-
-#----------------------------------------------------------------------------
-# Check file state to determine if online or offline
-#----------------------------------------------------------------------------
-check_file_state()
-{
-    [[ ${#} -eq 1 ]] || { echo "Usage: check_file_state <pathname>"; exit 1; }
-    [[ -f ${1} ]] || { echo -e " not a file?: ${1}\nUsage: check_file_state <pathname>"; exit 1; }
-
-    local file=$(realpath ${1})
-
-    status="INVALID"
-
-    read -r nblocks true_size < <(stat --format="%b %s" "${file}")
-    ondisk_size=$(( nblocks * GPFS_BLOCKSIZE ))
-
-#     cat <<EOF
-# file: ${file}
-# nblocks: ${nblocks}
-# true_size:   ${true_size}
-# ondisk_size: ${ondisk_size}
-# EOF
-
-    # we only migrate 'large' files (>~100MiB); smaller (and empty) files are always on disk.
-    # same rule as libexec/glade_hsm_scan_filelist.py: offline only when the true size is more
-    # than 100x the on-disk size, so (auto-)compressed files are not mistaken for migrated ones.
-    status="on disk"
-    if [[ ${true_size} -gt ${HSM_THRESHOLD_SIZE_CHECK} && ${true_size} -gt $(( 100 * ondisk_size )) ]]; then
-        status="migrated"
-    fi
-
-    #${MMLSATTR} -L "${file}" | grep -c -e OFFLINE -e IBMTPS >/dev/null 2>&1 && status="migrated" || status="on disk"
-
-    return 0
-
 }
 
 
@@ -601,13 +568,17 @@ status_files ()
     # quick return for no files
     [[ ${#FILELIST[@]} -eq 0 ]] && return
 
-    while read -r file; do
-        check_file_state ${file}
+    # one "<file>: [<size>, <state>]" line per file, from the same scanner as the directory
+    # summaries; <state> is "on disk", "migrated" (offline) or "premigrated" (on disk + tape)
+    local file files=()
+    for file in "${FILELIST[@]}"; do
+        if [[ ${file} == */COLD_STORAGE* ]]; then
+            files+=("${file}")
+        fi
+    done
+    [[ ${#files[@]} -eq 0 ]] && return
 
-        size_label=$(numfmt --to=iec-i --suffix=B --format="%.2f" "${true_size}")
-        echo "${file}: [${size_label}, ${status}]"
-
-    done < <(echo "${FILELIST[@]}" | tr " " "\n" |  grep "/COLD_STORAGE")
+    printf '%s\0' "${files[@]}" | GLADE_HSM_PER_FILE=1 "${SCRIPTDIR}/libexec/glade_hsm_scan_filelist.py"
 }
 
 
