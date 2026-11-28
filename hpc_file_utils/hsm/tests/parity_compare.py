@@ -78,7 +78,9 @@ def files(bash_txt, hsm2_json):
     bash = {m.group(1): m.group(2) for ln in open(bash_txt).read().splitlines()
             if (m := pat.match(ln))}
     doc = json.load(open(hsm2_json))
-    hsm2 = {r["path"]: r["state"] for r in doc["results"] if r.get("type") == "file"}
+    # a file glade_hsm2 could not classify has an "error" and no "state": compare it as one
+    hsm2 = {r["path"]: r.get("state", f"error: {r.get('error')}")
+            for r in doc["results"] if r.get("type") == "file"}
     if bash == hsm2:
         counts = collections.Counter(bash.values())
         print(f"ok   - per-file (path, state) set: {len(bash)} files, "

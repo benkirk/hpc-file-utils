@@ -9,12 +9,13 @@ import json
 import signal
 import sys
 
+from hpc_file_utils.hsm import PROG
 from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
+from hpc_file_utils.hsm.context import Context
 from hpc_file_utils.hsm.gpfs import load_gpfs
 from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
 
-PROG = "glade_hsm2"
 DEFAULT_THREADS = 16
 
 USAGE = f"Usage: {PROG} <migrate|recall|status|inspect> <subcommand options> <dirname(s)> <filename(s)>"
@@ -184,7 +185,7 @@ def main(argv=None):
         print(f"{PROG}: --threads must be at least 1", file=sys.stderr)
         return 1
 
-    ctx = st.Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
+    ctx = Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
                      verbose=args.verbose, json=args.json, readable=args.readable)
     try:
         if args.mode == "recall":

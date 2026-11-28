@@ -12,21 +12,12 @@ contract. As in bash glade_hsm:
   - nothing is written when there is nothing offline or the answer is not y/Y.
 """
 
-import os
-import sys
-
-from hpc_file_utils.hsm import report
+from hpc_file_utils.hsm import PROG, report
 from hpc_file_utils.hsm.classify import MIGRATED, classify
 from hpc_file_utils.hsm.confirm import ConfirmError, confirm
-from hpc_file_utils.hsm.paths import in_cold_storage
+from hpc_file_utils.hsm.context import cold_storage_targets, note
 from hpc_file_utils.hsm.requests import RecallList, files_label, label, submit_recall
-from hpc_file_utils.hsm.scan import Totals, scan, stderr_progress
-
-TOOL = "glade_hsm2"
-
-
-def _note(msg):
-    print(msg, file=sys.stderr)
+from hpc_file_utils.hsm.scan import Totals
 
 
 class _Stop(Exception):
@@ -37,7 +28,7 @@ def _ask(prompt, force):
     try:
         return confirm(prompt, force)
     except ConfirmError as exc:
-        _note(str(exc))
+        note(str(exc))
         raise _Stop from exc
 
 
@@ -58,14 +49,7 @@ def _newline_warning(n):
 
 def recall_files(ctx, targets, force):
     """One request for the offline files among the file arguments. Returns an exit status."""
-    files = []
-    for t in targets:
-        if t.is_dir:
-            continue
-        if in_cold_storage(t.path):
-            files.append(t.path)
-        else:
-            _note(f"{t.path}: not under a COLD_STORAGE directory; skipped")
+    files = cold_storage_targets(targets, dirs=False)
     if not files:
         return 0
     rc = 0
@@ -75,7 +59,7 @@ def recall_files(ctx, targets, force):
         try:
             info = classify(p, ctx.gpfs)
         except OSError as exc:
-            _note(f"{p}: {exc.strerror}; skipped")
+            note(f"{p}: {exc.strerror}; skipped")
             rc = 1
             continue
         totals.add(info)
@@ -90,7 +74,7 @@ def recall_files(ctx, targets, force):
     offline = sorted(set(offline) - set(bad))
     if bad:
         rec["warnings"] = [_newline_warning(len(bad))]
-        _note(f"  warning: {rec['warnings'][0]}")
+        note(f"  warning: {rec['warnings'][0]}")
     if not offline:
         ctx.print("  No offline files found in input file list.")
         rec["result"] = "nothing to recall"
@@ -108,7 +92,7 @@ def recall_files(ctx, targets, force):
         log, flist = submit_recall(
             ctx.log_dir, rl, files_label(offline),
             lambda ts, user: f"{user} initiated recall request of {n} files",
-            extra=[f"{TOOL}: {report.plural(n, 'offline file')}, {report.human_bytes(nbytes)}"])
+            extra=[f"{PROG}: {report.plural(n, 'offline file')}, {report.human_bytes(nbytes)}"])
     _submitted(ctx, rec, log, flist)
     return rc
 
@@ -116,26 +100,16 @@ def recall_files(ctx, targets, force):
 def recall_dirs(ctx, targets, force):
     """A request per directory argument for every offline file under it."""
     rc = 0
-    prog = stderr_progress if (ctx.progress and not ctx.json) else None
-    for t in targets:
-        if not t.is_dir:
-            continue
-        d = t.path
-        if not in_cold_storage(d):
-            _note(f"{d}: not under a COLD_STORAGE directory; skipped")
+    for d in cold_storage_targets(targets, dirs=True):
+        if not ctx.readable_dir(d, result="error"):
+            rc = 1
             continue
         rec = {"path": d, "type": "dir"}
         ctx.records.append(rec)
-        if not os.access(d, os.R_OK | os.X_OK):
-            ctx.print(f"cannot read {d}: check its permissions (ls -ld {d})")
-            rec["result"] = "error"
-            rc = 1
-            continue
         ctx.print(f"'{d}' recall:")
         with RecallList(ctx.log_dir) as rl:
             # every regular file, readable or not (bash: find -type f), never --readable
-            totals = scan(d, threads=ctx.threads, gpfs=ctx.gpfs, readable_only=False,
-                          progress=prog, offline_sink=rl.add)
+            totals = ctx.scan(d, readable_only=False, offline_sink=rl.add)
             ctx.print(*report.total_lines(totals))
             if rl.count:
                 ctx.print(f"  Recall Volume: {report.human_bytes(totals.offline_bytes)}")
@@ -150,9 +124,8 @@ def recall_dirs(ctx, targets, force):
             if rl.skipped_newline:
                 warnings.append(_newline_warning(rl.skipped_newline))
             for w in warnings:
-                _note(f"  warning: {w}")
-            for m in totals.error_messages:
-                _note(f"    {m}")
+                note(f"  warning: {w}")
+            ctx.note_errors(totals)
             rec.update(files=totals.files, offline=rl.count,
                        offline_bytes=totals.offline_bytes, warnings=warnings)
             if not rl.count:
@@ -167,8 +140,8 @@ def recall_dirs(ctx, targets, force):
                 rec["result"] = "declined"
                 continue
             n = rl.count
-            extra = [f"{TOOL}: {report.plural(n, 'offline file')}, {vol}"]
-            extra += [f"{TOOL}: warning: {w}" for w in warnings]
+            extra = [f"{PROG}: {report.plural(n, 'offline file')}, {vol}"]
+            extra += [f"{PROG}: warning: {w}" for w in warnings]
             log, flist = submit_recall(
                 ctx.log_dir, rl, label(d),
                 lambda ts, user: f"{user} initiated '{d}' recall request", extra=extra)
@@ -178,7 +151,7 @@ def recall_dirs(ctx, targets, force):
 
 def do_recall(ctx, targets, force=False):
     if ctx.readable:
-        _note(f"{TOOL} recall: --readable ignored; every offline file is requested, "
+        note(f"{PROG} recall: --readable ignored; every offline file is requested, "
               "readable or not")
     try:
         rc = recall_files(ctx, targets, force)
@@ -186,9 +159,9 @@ def do_recall(ctx, targets, force=False):
     except _Stop:
         return 1
     except OSError as exc:
-        _note(f"{TOOL} recall: cannot write the request in {ctx.log_dir}: {exc}")
+        note(f"{PROG} recall: cannot write the request in {ctx.log_dir}: {exc}")
         return 1
     if any(r.get("result") == "requested" for r in ctx.records):
         ctx.print("", "Recalls normally start within about 30 minutes of a request; "
-                  f"follow them with: {TOOL} status <path>")
+                  f"follow them with: {PROG} status <path>")
     return rc

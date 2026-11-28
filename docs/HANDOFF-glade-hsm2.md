@@ -160,6 +160,9 @@ them, and describe each change in the README and the PR.
 hpc_file_utils/hsm/
   cli.py        argparse subcommands migrate|recall|status|inspect, -f/--force, --single-copy,
                 --threads (default 16); same help texts as bash
+  context.py    Context (options, output, JSON records), note(), and the checks every
+                subcommand shares: cold_storage_targets(), Context.readable_dir(),
+                Context.note_errors(); a new subcommand (migrate) uses these
   paths.py      realpath, the roots (GLADE_HSM_ROOTS), guard rails
   gpfs.py       GpfsStat (lite stat_x: mode,size,blocks,nlink,winflags,flags), load_gpfs()
   scan.py       threaded walk+stat: a shared directory queue; each worker lists a dir, queues
