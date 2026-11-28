@@ -1,0 +1,220 @@
+# Hand-off: glade_hsm2, the Python glade_hsm (written 2026-11-27)
+
+For a fresh session. The bash `glade_hsm` got its safety fixes and exact offline detection in
+PRs #31 and #32 (csg-utils #3/#4). The Phase 2 study is written up in
+[tools/glade_hsm/NOTES.md](../tools/glade_hsm/NOTES.md) (#33). This document is the plan
+for the Python rewrite the user approved. Work one phase per PR, on a branch per phase, and
+ask the user before anything the safety rules below flag.
+
+## Goal
+`glade_hsm2` is a Python reimplementation of `tools/glade_hsm/glade_hsm`. It runs alongside the bash
+tool, which stays the default and is left untouched, until the user decides to switch. What it
+buys:
+- big trees are scanned about 30× faster (threads);
+- guard rails: rename-only migrate, path checks, filenames with spaces work;
+- exact, informative output;
+- the small-file immutability gap is closed;
+- real unit tests.
+
+## Decisions already made (user, 2026-11-27)
+- **Runtime:** a package `hpc_file_utils/hsm/` with console script
+  `glade_hsm2 = hpc_file_utils.hsm.cli:main`. It runs from the deployed per-host conda env
+  (Python ≥ 3.10, see `deploy/README.md`) and is exposed to users by a symlink in
+  `/glade/u/apps/{derecho,casper}/25.10/opt/utils/bin`, like `cs-usage`.
+- **Coexistence:**
+  - The name is `glade_hsm2`.
+  - It uses the same request directory, the same file names and the same formats, so the
+    system service cannot tell the two tools apart.
+  - Switching over is the user's call.
+- **Offline detection:** lite `gpfs_stat_x` with a per-file heuristic fallback. This is already
+  in the bash scanner (#32); reuse that code.
+- **Small-file immutability gap:** fix it in glade_hsm2 by calling `mmchattr` ourselves on the
+  resident small files (Phase 3).
+- **Do not change** the system-side scripts in `/glade/u/CS_HSM` (owned by another admin).
+
+## Facts this rests on
+Read `tools/glade_hsm/NOTES.md` first. Summary:
+- **Request contract.** The service picks up only `requests/*.filelist` (one path per line), about
+  every 30 minutes, and appends status lines to the matching `.log`. Build lists under a dot-name
+  in the request directory and rename them into place; never copy from `$TMPDIR`.
+- **The recall policy acts only on listed files.** For each one it recalls it if migrated, and
+  clears immutability if the path is under `COLD_STORAGE*`. It clears with
+  `mmchattr --expiration-time <now> -i no`, where the expiration time records the recall time.
+  The weekly migration then makes files immutable again once they are past 10 minutes old and
+  past `EXPIRATION_TIME + 7 days`, or `EXPIRATION_TIME` is null or 1969.
+- **Migration eligibility:**
+  - allocated size > 100 MB (on disk, after compression);
+  - allocated size < 19000 GB;
+  - `nlink == 1`;
+  - not already migrated;
+  - at least 10 minutes old;
+  - more than 7 days past the last recall.
+- **Offline/premigrated/immutable flags in one call.**
+  - `gpfs_stat_x(path, &mask=0 /*lite*/, iattr, buflen)` returns `ia_winflags`:
+    OFFLINE 0x0100, PREMIGRATED 0x8000, COMPRESSED 0x0002.
+  - It also returns `ia_flags`, which includes `GPFS_IAFLAG_IMMUTABLE` 0x00010000.
+  - It does not work off GPFS (Derecho scratch is Lustre), so fall back to `lstat` plus the
+    heuristic.
+- **Performance** (derecho login node, 1 CPU):
+  - A cold call costs about 0.5 ms per file, the same whichever call it is.
+  - Threads scale almost linearly to 16 and plateau around 32: about 45–60k files/s.
+  - The serial walk costs 8–29 µs per file, so workers must walk *and* stat. Don't use one
+    walker thread feeding a pool.
+- **`mmchattr`** needs write permission on the file (from its man page), not root, and accepts
+  many filenames per call. It has not yet been tested as a user on GLADE.
+- **Other facts:**
+  - Users reach the bash tool through `/glade/u/apps/derecho/25.10/opt/utils/bin/glade_hsm` →
+    `/glade/u/apps/opt/csg-utils/bin/glade_hsm`, a csgteam checkout of NCAR/csg-utils (private).
+    That copy carries the same fixes as this repo (#31/#32 ↔ csg-utils #3/#4).
+  - `cs-usage query -N COLD_STORAGE -N COLD_STORAGE_SINGLE_COPY -o dirs.tsv` lists the
+    COLD_STORAGE directories (paths relative to `/gpfs/csfs1`). It is fast with the default
+    `--min-size`; with `--min-size 0` it takes about 11 minutes.
+
+## Code map (main, 2026-11-27)
+- `tools/glade_hsm/glade_hsm` (bash):
+  - `parse_args`: realpath and the campaign root check via `in_campaign` / `GLADE_HSM_ROOTS`;
+  - `migrate_files` / `migrate_dirs`: `mv` into a sibling `COLD_STORAGE[_SINGLE_COPY]/`, plus
+    a `migrate-<user>-<label>-<ts>.log`;
+  - `recall_files` / `recall_dirs`: request files;
+  - `status_*`, `inspect_dirs`.
+- `tools/glade_hsm/common.sh`: `get_confirmation`, which reads `GLADE_HSM_TTY` (default
+  `/dev/tty`), and `timestamp` (`date +%F@%T`).
+- `tools/glade_hsm/libexec/glade_hsm_scan_filelist.py`: `GpfsStat`, `get_file_status`, the
+  totals output. **Reuse:** move `GpfsStat`/`_IAttr64Head` into `hpc_file_utils/hsm/gpfs.py` and
+  extend it to return `ia_flags` and `ia_nlink`. Leave the bash scanner as it is.
+- Tests:
+  - `tools/glade_hsm/tests/glade_hsm_recall_test.sh`: scratch tree, sparse files,
+    `GLADE_HSM_ROOTS` / `GLADE_HSM_TTY` / `log_dir`;
+  - `tools/glade_hsm/tests/test_scan_filelist.py`: `FakeGpfs` pattern;
+  - `tools/glade_hsm/dev/hsm_offline_bench.py`, `hsm_scan_threads_bench.py`.
+- Repo conventions:
+  - pytest config in `pyproject.toml` (add `hpc_file_utils/hsm/tests` to testpaths);
+  - `conftest.py` collects `*_test.sh` (exit 77 = skip; `# pytest-mark: site`);
+  - `tests/shellcheck_test.sh`;
+  - `deploy/Makefile`: `update` runs every tool's `--help`, so add `glade_hsm2`.
+
+## Compatibility contract (must match bash byte for byte)
+- **Request directory:** `log_dir` env var, default `/glade/u/CS_HSM/requests`. It must be
+  writable, or the tool exits 1 with "No writable logdir found!!".
+- **Directory recall:**
+  - `recall-${USER}-${sha16}-${ts}.log` and `.filelist`, where `sha16` = the first 16 hex
+    characters of sha256 of the realpath plus `"\n"` (bash does `echo ${dir} | sha256sum`);
+  - log lines `${ts}: ${USER} initiated '${dir}' recall request` and
+    `${ts}: requested file list: '${flist}'`.
+- **File recall:**
+  - `sha16` is taken from the sorted offline list's contents; this only needs to be a stable
+    unique label;
+  - log line `${ts}: ${USER} initiated recall request of N files`.
+- **Migrate log:** `migrate-${USER}-${sha16(path)}-${ts}.log` with User / Original / New lines.
+- **`status <dir>`:** shows the logs in `log_dir` from the last 31 days matching
+  `recall-*${sha16(dir)}*.log` that mention the dir.
+- **Output:** totals lines as in the bash scanner (`Total Files: N [X Offline, Y Premigrated
+  (on disk + tape)]`, `Total Data: …`, `HSM Suitability: …`, `Recall Volume: …`), and per-file
+  `"<path>: [<size>, <state>]"`.
+- **Confirmation:** "Are you sure you want to continue (y/n)?" from `GLADE_HSM_TTY`; `-f` or
+  `--force` skips it.
+
+## Intentional differences from bash (document each in the README and the PR)
+- **Immutability gap closed (Phase 3).**
+- **`inspect` "HSM Suitability"** uses the policy's rule: on disk > 100 MB, `nlink == 1`,
+  < 19000 GB.
+- **Migrate is rename-only.** `os.rename`; EXDEV is an error, never a copy.
+- **Guard rails.** Refuse:
+  - targets fewer than 2 levels below a root (e.g. `/glade/campaign/<lab>` itself);
+  - targets with a `COLD_STORAGE*` ancestor;
+  - symlinked arguments.
+
+  Paths with spaces and glob characters work.
+- **`status` shows service health** from `/glade/u/CS_HSM/hsm.status` (world-readable) when
+  present, and the expected timing: recalls start within ~30 minutes, migration is weekly.
+
+## Design
+```
+hpc_file_utils/hsm/
+  cli.py        argparse subcommands migrate|recall|status|inspect, -f/--force, --single-copy,
+                --threads (default 16); same help texts as bash
+  paths.py      realpath, the roots (GLADE_HSM_ROOTS), guard rails
+  gpfs.py       GpfsStat (lite stat_x: mode,size,blocks,nlink,winflags,flags), load_gpfs()
+  scan.py       threaded walk+stat: a shared directory queue; each worker lists a dir, queues
+                its subdirs, classifies its files; returns per-file records + totals
+  classify.py   state on disk|migrated|premigrated (+immutable, compressed); heuristic fallback
+  requests.py   labels, timestamps, log/filelist writers (temp file in log_dir + os.replace)
+  confirm.py    GLADE_HSM_TTY prompt
+  immutable.py  Phase 3: batched `mmchattr -E <now> -i no`
+  tests/        unit tests (FakeGpfs, tmp trees, env overrides)
+```
+
+## Phases (one PR each)
+1. **Read-only: scanner, `status`, `inspect`.**
+   - Build the package skeleton, `gpfs.py`, `scan.py` and `classify.py`, plus the
+     `glade_hsm2 status|inspect` subcommands and their unit tests.
+   - Parity test `glade_hsm2_parity_test.sh`: run bash `glade_hsm` and `glade_hsm2` on the same
+     scratch tree and compare the normalized totals.
+   - Measure on a derecho login node with `--threads 1,16,32` on a large tree, for example
+     `/glade/campaign/cesm`. Target: ≥ 10× faster than bash `inspect`.
+2. **`recall`** (dirs and files): `requests.py`, `confirm.py`.
+   - Parity: identical `*.filelist` contents (order-insensitive) and identical log lines,
+     timestamps aside.
+   - Extend `glade_hsm_recall_test.sh`, or add a twin, for glade_hsm2.
+3. **Immutability fix.**
+   - **First, with the user's OK,** test as a normal user on our own test data:
+     `mmchattr -E <now> -i no` on `/glade/campaign/cisl/csg/hsm_data/COLD_STORAGE/tiny.txt`.
+     Confirm it with `mmlsattr -L` (`immutable: no`, plus the expiration time). The weekly
+     policy makes it immutable again later. Also try `gpfs_fcntl(GPFS_FCNTL_SET_IMMUTABLE /
+     SET_EXPIRATION_TIME)` via ctypes on an `O_RDONLY` fd as a fork-free option, keeping
+     whichever works.
+   - **Then implement:** after confirmation, for resident files under the requested
+     `COLD_STORAGE*` paths that are immutable (`ia_flags` bit), clear immutability in batches of
+     about 200 files per call. Skip offline files, because the system recall handles them.
+     Report counts and the files without write permission ("ask the owner or support").
+   - **Ordering:** write the `.filelist` first, then run `mmchattr`. A failure must not block
+     the recall request.
+4. **`migrate`:** guard rails, `os.rename`, migrate logs. Parity on moved paths and logs.
+5. **Deploy and docs.**
+   - Add `glade_hsm2` to the `--help` check in `deploy/Makefile`.
+   - Add a wrapper or symlink target for users that runs the deployed env's console script
+     without activation. For example
+     `<install>/current-${NCAR_HOST}/conda-env-${NCAR_HOST}/bin/glade_hsm2`; detect the host
+     when `NCAR_HOST` is unset.
+   - Write a README section with the differences from bash.
+   - Give csgteam the symlink commands for both hosts; the user runs them.
+
+## Future feature (not in these phases): remove migrated files without a recall
+The user's idea (2026-11-27): the same immutability clearing would let users delete
+COLD_STORAGE data, including offline files, without recalling it first. Today the docs say
+"contact support; system engineers can remove files without a recall." The flow would be:
+1. pick the files;
+2. confirm;
+3. clear immutability with `mmchattr -i no`;
+4. `unlink`. Unlinking a migrated stub does not recall it.
+
+Design it only after Phase 3 proves `mmchattr` as a user. Open questions to settle first:
+- **Is it allowed?** The docs route deletes through support. Check with the HSM admins.
+- **Tape space.** Do orphaned tape copies get reclaimed (Spectrum Archive reconcile), and on
+  what schedule?
+- **Offline files.** Can `mmchattr -i no` be applied to them as a user, or only to resident ones?
+- **Guard rails.** It needs dry-run by default, an explicit `--yes-delete`, an exact
+  count/volume prompt, a scope limited to `COLD_STORAGE*`, and walkrm-style protections (see
+  `hpc_file_utils/walk/rm`).
+
+Build it as its own subcommand, `glade_hsm2 remove`, in its own PR.
+
+## Safety rules for the session doing this
+- **Never write to the real request directory in tests or experiments.** Always point
+  `log_dir` at scratch.
+- **Real tape recalls only with the user's explicit OK.**
+- **Don't create `COLD_STORAGE*` directories on csfs1** (`/glade/campaign`, `/glade/work`)
+  outside the existing test areas: the weekly policy makes their contents immutable.
+- **Copy to GLADE with `ssh host 'cat > f' < f`**, not `scp`, which the Mac's endpoint agent
+  kills.
+- **Read-only benchmarks are fine interactively** on a login node.
+- **The bash tool stays untouched** apart from bug fixes, in both repos.
+
+## Verification (per phase)
+- `make test` locally or in CI. Unit and parity tests run anywhere; GPFS-only paths skip off
+  GLADE.
+- On Derecho or Casper: `log_dir=<scratch> glade_hsm2 status|inspect|recall …` on
+  `cisl/csg/hsm_data` and a few `cs-usage`-listed COLD_STORAGE dirs, compared with bash
+  `glade_hsm`.
+- Timing with `dev/hsm_scan_threads_bench.py`, compared with `glade_hsm2 inspect`.
+- `HFU_SITE_WRITE_TESTS=1 pytest -n 0 -s tools/glade_hsm/tests` for the site tests.

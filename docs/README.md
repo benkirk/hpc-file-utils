@@ -21,6 +21,8 @@ Each tool's `--help` lists its options with their defaults.
 | [GLADE_PERFORMANCE.md](GLADE_PERFORMANCE.md) | What the tools measured about GLADE's filesystems, by topic, with rules of thumb and open questions |
 | [walk-load-balancing.md](walk-load-balancing.md) | Why the walk balances load the way it does, the alternatives (work stealing), and a design not yet built (splitting the last batch) |
 | [HANDOFF-parser.md](HANDOFF-parser.md) | Notes for the index importer in hpc-usage-queries, a separate repository |
+| [HANDOFF-glade-hsm2.md](HANDOFF-glade-hsm2.md) | **Planned:** `glade_hsm2`, the Python rewrite of `tools/glade_hsm`: decisions, compatibility contract, phases |
+| [../tools/glade_hsm/NOTES.md](../tools/glade_hsm/NOTES.md) | How glade_hsm requests are consumed, the tape policies, and the offline-detection measurements |
 
 ## Records (dated, kept as written)
 
