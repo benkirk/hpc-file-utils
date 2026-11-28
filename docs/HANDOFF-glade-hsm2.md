@@ -33,6 +33,11 @@ buys:
   - Hand the HSM service only the files that need it: the offline ones, plus any resident ones we
     could not clear.
   - The full list is the fallback.
+- **Compatibility is about interoperation, not bytes** (user, 2026-11-28). glade_hsm2 must
+  keep everything the HSM service and the bash tool's `status` read (the contract below).
+  Output that only people read may differ when it is a clear improvement, for example the order
+  of the recall list, or the wording and layout of messages on stdout and stderr. List each
+  such change in the README and the PR.
 - **Do not change** the system-side scripts in `/glade/u/CS_HSM` (owned by another admin).
 
 ## Facts this rests on
@@ -96,14 +101,19 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
   - `tests/shellcheck_test.sh`;
   - `deploy/Makefile`: `update` runs every tool's `--help`, so add `glade_hsm2`.
 
-## Compatibility contract (must match bash byte for byte)
+## Compatibility contract
+What the service and the other tool read must stay compatible, so either tool can follow up on
+a request made by the other. Everything else may improve (see the decision above).
+
 - **Request directory:** `log_dir` env var, default `/glade/u/CS_HSM/requests`. It must be
   writable, or the tool exits 1 with "No writable logdir found!!".
 - **Directory recall:**
-  - `recall-${USER}-${sha16}-${ts}.log` and `.filelist`, where `sha16` = the first 16 hex
+  - `recall-${USER}-${sha16}-${ts}.log` and `.filelist` (one absolute path per line; the
+    order is free), where `sha16` = the first 16 hex
     characters of sha256 of the realpath plus `"\n"` (bash does `echo ${dir} | sha256sum`);
   - log lines `${ts}: ${USER} initiated '${dir}' recall request` and
-    `${ts}: requested file list: '${flist}'`.
+    `${ts}: requested file list: '${flist}'`. bash `status` greps these logs for the dir, so
+    keep these two lines; extra lines (counts, immutability results) are fine.
 - **File recall:**
   - `sha16` is taken from the sorted offline list's contents; this only needs to be a stable
     unique label;
@@ -111,11 +121,15 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
 - **Migrate log:** `migrate-${USER}-${sha16(path)}-${ts}.log` with User / Original / New lines.
 - **`status <dir>`:** shows the logs in `log_dir` from the last 31 days matching
   `recall-*${sha16(dir)}*.log` that mention the dir.
-- **Output:** totals lines as in the bash scanner (`Total Files: N [X Offline, Y Premigrated
-  (on disk + tape)]`, `Total Data: …`, `HSM Suitability: …`, `Recall Volume: …`), and per-file
-  `"<path>: [<size>, <state>]"`.
-- **Confirmation:** "Are you sure you want to continue (y/n)?" from `GLADE_HSM_TTY`; `-f` or
-  `--force` skips it.
+- **Confirmation:** read from `GLADE_HSM_TTY` (default `/dev/tty`); only `y`/`Y` proceeds;
+  `-f` or `--force` skips it. The prompt wording may change.
+- **Exit codes:** 0 on success or a declined prompt, non-zero on errors, as in bash.
+
+**Not part of the contract (free to improve):** the order of entries in the recall list; the
+wording, layout and stream of human-readable output. That includes the totals lines (`Total
+Files: …`, `Total Data: …`, `HSM Suitability: …`, `Recall Volume: …`), the per-file status
+lines and error messages. Keep the same numbers and states so the parity test can compare
+them, and describe each change in the README and the PR.
 
 ## Intentional differences from bash (document each in the README and the PR)
 - **Immutability gap closed (Phase 3, hybrid).**
@@ -158,12 +172,12 @@ hpc_file_utils/hsm/
    - Build the package skeleton, `gpfs.py`, `scan.py` and `classify.py`, plus the
      `glade_hsm2 status|inspect` subcommands and their unit tests.
    - Parity test `glade_hsm2_parity_test.sh`: run bash `glade_hsm` and `glade_hsm2` on the same
-     scratch tree and compare the normalized totals.
+     scratch tree and compare the parsed numbers and per-file states, not the text.
    - Measure on a derecho login node with `--threads 1,16,32` on a large tree, for example
      `/glade/campaign/cesm`. Target: ≥ 10× faster than bash `inspect`.
 2. **`recall`** (dirs and files): `requests.py`, `confirm.py`.
-   - Parity: identical `*.filelist` contents (order-insensitive) and identical log lines,
-     timestamps aside.
+   - Parity: the same set of paths in `*.filelist`, and log files bash `status` still finds
+     and reports.
    - Extend `glade_hsm_recall_test.sh`, or add a twin, for glade_hsm2.
 3. **Immutability fix.**
    - **First, with the user's OK,** test as a normal user on our own test data:
