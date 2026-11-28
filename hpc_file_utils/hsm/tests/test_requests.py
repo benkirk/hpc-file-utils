@@ -162,3 +162,145 @@ def test_service_status(tmp_path):
     assert not st.stale(datetime(2026, 11, 28, 7, 0))
     assert st.stale(datetime(2026, 11, 28, 12, 0))
     assert read_status(str(tmp_path / "missing")) is None
+
+
+# ---------------------------------------------------------------------------
+# the writer side: RecallList and submit_recall
+# ---------------------------------------------------------------------------
+
+def _dir_line(target):
+    return lambda ts, user: f"{user} initiated '{target}' recall request"
+
+
+def test_submit_recall_names_lines_and_modes(logs):
+    old = os.umask(0o022)
+    try:
+        with rq.RecallList(str(logs)) as rl:
+            tmp = rl.path
+            assert os.path.basename(tmp).startswith(".recall-")
+            rl.add(["/c/p/COLD_STORAGE/run/a b.dat", "/c/p/COLD_STORAGE/run/x"])
+            log, flist = rq.submit_recall(str(logs), rl, rq.label("/c/p/COLD_STORAGE/run"),
+                                          _dir_line("/c/p/COLD_STORAGE/run"), user="me",
+                                          extra=["glade_hsm2: 2 offline files, 1.00 GiB"],
+                                          now=lambda: datetime(2026, 11, 28, 9, 0, 1))
+    finally:
+        os.umask(old)
+    stub = f"{logs}/recall-me-{rq.label('/c/p/COLD_STORAGE/run')}-2026-11-28@09:00:01"
+    assert (log, flist) == (stub + ".log", stub + ".filelist")
+    assert open(log).read().splitlines() == [
+        "2026-11-28@09:00:01: me initiated '/c/p/COLD_STORAGE/run' recall request",
+        f"2026-11-28@09:00:01: requested file list: '{stub}.filelist'",
+        "2026-11-28@09:00:01: glade_hsm2: 2 offline files, 1.00 GiB"]
+    assert open(flist).read() == "/c/p/COLD_STORAGE/run/a b.dat\n/c/p/COLD_STORAGE/run/x\n"
+    assert os.stat(flist).st_mode & 0o777 == 0o600
+    assert os.stat(log).st_mode & 0o777 == 0o644
+    assert not os.path.exists(tmp)
+    # and it reads back as a queued request for that directory
+    (r,) = rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run")
+    assert (r.user, r.state, r.filelist, r.relation) == ("me", rq.QUEUED, flist, "this")
+    assert rq.bash_finds(str(logs), "/c/p/COLD_STORAGE/run") == [log]
+
+
+def test_declined_or_failed_lists_leave_nothing(logs):
+    with rq.RecallList(str(logs)) as rl:
+        rl.add(["/c/x"])
+    assert os.listdir(logs) == []
+    with pytest.raises(RuntimeError):
+        with rq.RecallList(str(logs)) as rl:
+            rl.add(["/c/x"])
+            raise RuntimeError("interrupted")
+    assert os.listdir(logs) == []
+
+
+def test_paths_with_a_newline_are_skipped_and_counted(logs):
+    with rq.RecallList(str(logs)) as rl:
+        rl.add(["/c/a", "/c/new\nline", "/c/b"])
+        rl.close()
+        assert (rl.count, rl.skipped_newline) == (2, 1)
+        assert open(rl.path).read() == "/c/a\n/c/b\n"
+
+
+def test_a_taken_name_moves_to_the_next_second(logs):
+    clock = iter([datetime(2026, 11, 28, 9, 0, 1), datetime(2026, 11, 28, 9, 0, 1),
+                  datetime(2026, 11, 28, 9, 0, 2)])
+    sleeps = []
+    names = []
+    for _ in range(2):
+        with rq.RecallList(str(logs)) as rl:
+            rl.add(["/c/x"])
+            names.append(rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"),
+                                          user="me", now=lambda: next(clock),
+                                          sleep=sleeps.append)[0])
+    assert [os.path.basename(n) for n in names] == [
+        "recall-me-0123456789abcdef-2026-11-28@09:00:01.log",
+        "recall-me-0123456789abcdef-2026-11-28@09:00:02.log"]
+    assert sleeps == [1]
+
+
+def test_a_failed_rename_removes_the_log(logs, monkeypatch):
+    def broken(src, dst):
+        raise OSError(5, "Input/output error")
+    with rq.RecallList(str(logs)) as rl:
+        rl.add(["/c/x"])
+        monkeypatch.setattr(rq.os, "replace", broken)
+        with pytest.raises(OSError):
+            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+    assert os.listdir(logs) == []
+
+
+def test_files_label_ignores_order_and_duplicates():
+    a = rq.files_label(["/c/b", "/c/a"])
+    assert a == rq.files_label(["/c/a", "/c/b", "/c/a"])
+    assert a != rq.files_label(["/c/a"])
+    assert len(a) == 16 and int(a, 16) >= 0
+
+
+def test_user_name_is_the_real_user():
+    import pwd
+    assert rq.user_name() == pwd.getpwuid(os.getuid()).pw_name
+
+
+def test_a_list_that_cannot_be_flushed_is_removed(logs):
+    """#40 review F2: a failed flush (ENOSPC) made discard() raise before its unlink."""
+    import errno
+
+    class Full:
+        def __init__(self, f):
+            self.f, self.closed = f, False
+
+        def write(self, data):
+            return len(data)
+
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def fileno(self):
+            return self.f.fileno()
+
+        def close(self):
+            if not self.closed:
+                self.closed = True
+                self.f.close()
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(OSError, match="No space left"):
+        with rq.RecallList(str(logs)) as rl:
+            rl._f = Full(rl._f)
+            rl.add(["/c/x"])
+            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+    assert os.listdir(logs) == []
+
+
+@pytest.mark.parametrize("exc", [SystemExit(143), OSError(28, "No space left on device")])
+def test_an_interrupted_log_write_leaves_neither_file(logs, monkeypatch, exc):
+    """#40 review note: a signal (SystemExit from the handler) or an error while the .log
+    was being written left it behind: a .log without its .filelist would read as a
+    request queued forever."""
+    def interrupted(fd, mode):
+        raise exc
+    with pytest.raises(type(exc)):
+        with rq.RecallList(str(logs)) as rl:
+            rl.add(["/c/x"])
+            monkeypatch.setattr(rq.os, "fchmod", interrupted)
+            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+    assert os.listdir(logs) == []

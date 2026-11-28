@@ -1,13 +1,15 @@
 """glade_hsm2: the Python glade_hsm (console script, see [project.scripts]).
 
-Phase 1 implements the read-only subcommands, status and inspect; migrate and recall still
-point at the bash glade_hsm. See hpc_file_utils/hsm/README.md.
+Implemented: status, inspect (read-only) and recall; migrate still points at the bash
+glade_hsm. See hpc_file_utils/hsm/README.md.
 """
 
 import argparse
 import json
+import signal
 import sys
 
+from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
 from hpc_file_utils.hsm.gpfs import load_gpfs
 from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
@@ -61,7 +63,9 @@ Usage: {PROG} recall <dirname(s)> <filename(s)>
    for 7 days, after which they will be re-migrated at the next scheduled interval.
    To permanently extract a file/directory from HSM, manually mv outside of "/COLD_STORAGE/".
 
-  (Not yet implemented in {PROG}: use glade_hsm recall.)
+  Each directory is its own request; the file arguments together make one. Only offline
+  files are requested, and only after you answer y or Y (-f/--force: without asking).
+  Recalls normally start within about 30 minutes; follow them with {PROG} status.
 """,
     "status": f"""\
 Usage: {PROG} status <dirname(s)> <filename(s)>
@@ -103,6 +107,24 @@ Usage: {PROG} inspect <dirname(s)>
 }
 
 
+EXIT_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
+
+
+def _exit_on_signals():
+    """Make SIGHUP and SIGTERM raise SystemExit(128 + signal) in the main thread, as Ctrl-C
+    raises KeyboardInterrupt, so a recall's temporary list is removed on the way out (by
+    default these signals kill the process at once and leave it in the request directory).
+    Returns the previous handlers, for _restore_signals()."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+    return {sig: signal.signal(sig, handler) for sig in EXIT_SIGNALS}
+
+
+def _restore_signals(previous):
+    for sig, h in previous.items():
+        signal.signal(sig, h)
+
+
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-f", "--force", action="store_true",
@@ -140,7 +162,7 @@ def main(argv=None):
         print(USAGE)
         return 0
 
-    if args.mode in ("migrate", "recall"):
+    if args.mode == "migrate":
         print(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}",
               file=sys.stderr)
         return 2
@@ -164,7 +186,20 @@ def main(argv=None):
 
     ctx = st.Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
                      verbose=args.verbose, json=args.json, readable=args.readable)
-    rc = st.do_status(ctx, targets) if args.mode == "status" else st.do_inspect(ctx, targets)
+    try:
+        if args.mode == "recall":
+            previous = _exit_on_signals()
+            try:
+                rc = rc_.do_recall(ctx, targets, force=args.force)
+            finally:
+                _restore_signals(previous)
+        elif args.mode == "status":
+            rc = st.do_status(ctx, targets)
+        else:
+            rc = st.do_inspect(ctx, targets)
+    except KeyboardInterrupt:
+        print(f"\n{PROG} {args.mode}: interrupted", file=sys.stderr)
+        return 130
     if args.json:
         json.dump({"tool": PROG, "mode": args.mode, "log_dir": ld,
                    "gpfs": ctx.gpfs is not None, "threads": args.threads,

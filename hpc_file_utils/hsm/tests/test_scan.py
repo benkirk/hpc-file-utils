@@ -160,3 +160,87 @@ def test_an_unexpected_worker_error_is_raised_not_a_short_count(tree, monkeypatc
     for threads in (1, 4):
         with pytest.raises(RuntimeError, match="bug in a worker"):
             scan(str(tree), threads=threads)
+
+
+def test_a_flat_directory_does_not_queue_all_its_files(tmp_path, monkeypatch):
+    """One huge directory: the lister outruns the others (listing ~15 us/file, stat
+    ~0.5 ms), so once WAITING_PER_THREAD batches per thread wait it classifies its batch
+    itself rather than queue every path (the #38 review measured ~209 MiB for 1M files)."""
+    import time
+    from hpc_file_utils.hsm import scan as scan_mod
+    root = tmp_path.resolve()
+    for f in range(600):
+        real(root / f"f{f:03d}", 1)
+    real_classify = scan_mod.classify
+
+    def slow(path, gpfs=None):
+        time.sleep(0.0005)
+        return real_classify(path, gpfs)
+
+    monkeypatch.setattr(scan_mod, "classify", slow)
+    monkeypatch.setattr(scan_mod, "BATCH", 4)
+    monkeypatch.setattr(scan_mod, "WAITING_PER_THREAD", 4)
+    t = scan(str(root), threads=3)
+    assert t.files == 600
+    assert t.max_batches <= 12                 # unbounded, nearly all 150 batches wait
+
+
+def test_queue_refuses_batches_beyond_its_bound():
+    from hpc_file_utils.hsm.scan import FILES, _Queue
+    q = _Queue(["/r"], max_waiting=2)
+    q.get()
+    assert [q.put_files([f"/r/{i}"]) for i in range(3)] == [True, True, False]
+    assert q.get() == (FILES, ["/r/0"])
+    assert q.put_files(["/r/3"]) is True
+
+
+@pytest.mark.parametrize("threads", [1, 4, 16])
+def test_offline_sink_gets_what_collect_offline_keeps(tmp_path, threads, monkeypatch):
+    import threading
+    from hpc_file_utils.hsm import scan as scan_mod
+    monkeypatch.setattr(scan_mod, "BATCH", 3)
+    root = tmp_path.resolve()
+    want = []
+    for d in range(5):
+        (root / f"d{d}").mkdir()
+        for f in range(7):
+            want.append(sparse(root / f"d{d}" / f"off{f}", 200 * MiB))
+            real(root / f"d{d}" / f"small{f}", 1)
+    got, lock = [], threading.Lock()
+
+    def sink(paths):
+        with lock:
+            got.extend(paths)
+
+    t = scan(str(root), threads=threads, collect_offline=True, offline_sink=sink)
+    assert sorted(got) == sorted(t.offline_paths) == sorted(want)
+
+
+@pytest.mark.parametrize("threads", [1, 3])
+def test_a_failing_sink_past_the_bound_aborts_the_scan(tmp_path, monkeypatch, threads):
+    """#40 review F1: a write error on the recall list while the lister classifies its own
+    batch (the queue full) is not an unreadable directory: scan() raises, rather than
+    return a short count with the rest of the directory dropped."""
+    import errno
+    import time
+    from hpc_file_utils.hsm import scan as scan_mod
+    root = tmp_path.resolve()
+    for f in range(400):
+        sparse(root / f"off{f:03d}", 200 * MiB)
+    real_classify = scan_mod.classify
+
+    def slow(path, gpfs=None):
+        time.sleep(0.0002)
+        return real_classify(path, gpfs)
+
+    monkeypatch.setattr(scan_mod, "classify", slow)
+    monkeypatch.setattr(scan_mod, "BATCH", 4)
+    calls = []
+
+    def sink(paths):
+        calls.append(len(paths))
+        if len(calls) == 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(OSError, match="No space left"):
+        scan(str(root), threads=threads, offline_sink=sink)

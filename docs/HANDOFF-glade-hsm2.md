@@ -23,8 +23,9 @@ buys:
   `/glade/u/apps/{derecho,casper}/25.10/opt/utils/bin`, like `cs-usage`.
 - **Coexistence:**
   - The name is `glade_hsm2`.
-  - It uses the same request directory, the same file names and the same formats, so the
-    system service cannot tell the two tools apart.
+  - It uses the same request directory, the same file names and the same formats. Its
+    requests must be functionally equivalent when processed, not byte-identical (user,
+    2026-11-28): the service recalls the same files, and bash `status` finds them.
   - Switching over is the user's call.
 - **Offline detection:** lite `gpfs_stat_x` with a per-file heuristic fallback. This is already
   in the bash scanner (#32); reuse that code.
@@ -191,7 +192,15 @@ hpc_file_utils/hsm/
      scratch tree and compare the parsed numbers and per-file states, not the text.
    - Measure on a derecho login node with `--threads 1,16,32` on a large tree, for example
      `/glade/campaign/cesm`. Target: ≥ 10× faster than bash `inspect`.
-2. **`recall`** (dirs and files): `requests.py`, `confirm.py`.
+2. **`recall`** (dirs and files): `requests.py`, `confirm.py`. Done (2026-11-28, the Phase 2
+   PR), with `recall.py`. On 6 real COLD_STORAGE dirs (15 to 208,938 offline files) the paths
+   were identical to bash's, as the service reads them, and bash `status` found glade_hsm2's
+   logs. On 2 partly unlistable dirs bash aborts: it exits 1, leaving its `.recall-*` temp
+   file, while glade_hsm2 warns and requests the rest. Timing: 8 s against 21 s
+   (208,939-file tree) and 4 s against 13 s (117,206). Also in the PR: the scanner's
+   file-batch queue is bounded, and `tests/test_gpfs_site.py` checks real libgpfs. That
+   test found that `ia_mode` carries a GPFS bit above the POSIX mode, now masked. See the
+   hsm README.
    - Parity: the same set of paths in `*.filelist`, and log files bash `status` still finds
      and reports.
    - Extend `glade_hsm_recall_test.sh`, or add a twin, for glade_hsm2.

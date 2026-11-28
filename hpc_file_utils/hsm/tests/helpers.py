@@ -33,4 +33,6 @@ def sparse(path, size):
 def real(path, size):
     with open(path, "wb") as f:
         f.write(os.urandom(size))
+        f.flush()
+        os.fsync(f.fileno())      # Lustre reports st_blocks late otherwise
     return str(path)

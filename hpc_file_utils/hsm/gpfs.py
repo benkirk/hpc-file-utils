@@ -23,6 +23,10 @@ WINATTR_OFFLINE = 0x0100
 WINATTR_READONLY = 0x0200      # set on every immutable file seen (mmlsattr "immutable: yes")
 WINATTR_PREMIGRATED = 0x8000
 
+# ia_mode can carry GPFS bits above st_mode's (0x2000000 was set on a file with an ACL on
+# GLADE, 2026-11-28; test_gpfs_site.py): keep the file type and permission bits only
+MODE_BITS = 0o177777
+
 SLITE_ALL = 0x0                # st_litemask 0: size/blocks/times may be approximate
 SLITE_EXACT = 0x77             # GPFS_SLITE_EXACT_BITS
 
@@ -78,7 +82,7 @@ class GpfsStat:
             err = ctypes.get_errno()
             raise OSError(err, os.strerror(err), path)
         h = self.head
-        return GpfsAttrs(h.ia_mode, h.ia_nlink, h.ia_size, h.ia_blocks,
+        return GpfsAttrs(h.ia_mode & MODE_BITS, h.ia_nlink, h.ia_size, h.ia_blocks,
                          h.ia_winflags, h.ia_flags, h.ia_uid)
 
 

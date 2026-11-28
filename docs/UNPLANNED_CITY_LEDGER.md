@@ -48,12 +48,8 @@ the second is what the review of #38 noted and left.
 From the review of #38 (glade_hsm2 Phase 1):
 
 - `py`: `bash_finds()` and `find_requests()` in `hpc_file_utils/hsm/requests.py` are called
-  only by tests, and `label()` has no caller until the recall phase.
-- `tests`: no automated test reaches the real libgpfs: the unit tests fake it and the parity
-  test disables it. A `site` test comparing `gpfs_stat_x` with `lstat` would pin the struct.
-- `py`: the scanner's file queue is unbounded within one directory: a single flat directory
-  of 1M files queued 996,096 paths (209 MiB) in a synthetic run, because one lister outruns
-  the other threads.
+  only by tests. (`label()` has had a caller since #40, the recall phase; the real-libgpfs
+  test and the queue bound noted here were also done in #40.)
 
 ## Entries
 
