@@ -137,7 +137,8 @@ def test_helper_bypass_reads_a_pattern_only_under_its_helpers_tree(tmp_path):
         "size = format_size(n)\n"))
     home = _plant(tmp_path, "walk/common/formatting.py", "import humanfriendly\n")
     other = _plant(tmp_path, "hsm/report.py", "print('note', file=sys.stderr)\n")
-    patterns = tuple((helper, pattern, "walk/") for helper, pattern, _ in inv.HELPER_BYPASS)
+    patterns = tuple((helper, pattern, "walk/") for helper, pattern, tree in inv.HELPER_BYPASS
+                     if tree == inv.WALK)
     rows = inv.helper_bypass(
         [tool, home, other], homes=(home.as_posix(),), patterns=patterns,
         by_design={("worker.rank_file", tool.as_posix()): "its own file"}, skip=())
@@ -626,3 +627,13 @@ def test_helper_bypass_finds_an_environment_read_outside_hsm_settings(tmp_path):
     rows = inv.helper_bypass([stray, home, walk], homes=(home.as_posix(),), patterns=patterns,
                              by_design={}, skip=())
     assert [(Path(r["file"]).name, r["line"]) for r in rows] == [("scan.py", 2)]
+
+
+def test_helper_bypass_finds_a_stderr_print_outside_hsm_context(tmp_path):
+    hsm = inv.HSM
+    cli = _plant(tmp_path, hsm + "cli.py", "note('ok')\nprint('bad', file=sys.stderr)\n")
+    home = _plant(tmp_path, hsm + "context.py", "def note(m):\n    print(m, file=sys.stderr)\n")
+    patterns = tuple(p for p in inv.HELPER_BYPASS if p[0].startswith("hsm context.note"))
+    rows = inv.helper_bypass([cli, home], homes=(home.as_posix(),), patterns=patterns,
+                             by_design={}, skip=())
+    assert [(Path(r["file"]).name, r["line"]) for r in rows] == [("cli.py", 2)]

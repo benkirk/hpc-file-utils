@@ -64,7 +64,8 @@ SHARED_HOMES = {}
 # (helper, pattern, the tree it is the helper for). Add a pattern in the PR that lifts a helper,
 # so its remaining call sites show.
 HELPER_HOMES = (WALK + "common/formatting.py", WALK + "common/log.py", WALK + "common/rankfile.py",
-                WALK + "common/worker.py", WALK + "common/stats.py", HSM + "settings.py")
+                WALK + "common/worker.py", WALK + "common/stats.py", HSM + "settings.py",
+                HSM + "context.py")
 HELPER_BYPASS = (
     ("formatting.format_size", re.compile(r"^\s*(?:import|from)\s+humanfriendly\b", re.M), WALK),
     ("formatting.format_date", re.compile(r"\.strftime\("), WALK),
@@ -73,6 +74,8 @@ HELPER_BYPASS = (
     ("worker.rank_file", re.compile(r"\bRankFile\("), WALK),
     ("stats.uid_name / gid_name", re.compile(r"\b(?:getpwuid|getgrgid)\("), WALK),
     ("hsm settings (environment reads)", re.compile(r"\bos\.(?:environ|getenv)\b"), HSM),
+    ("hsm context.note (stderr messages)",
+     re.compile(r"file=sys\.stderr|sys\.stderr\.write\("), HSM),
 )
 # Sites that keep their own spelling on purpose, by (helper, file): ranked last, with the reason.
 BYPASS_BY_DESIGN = {
@@ -82,6 +85,8 @@ BYPASS_BY_DESIGN = {
         "a time to the minute, for the banner's filter lines",
     ("hsm settings (environment reads)", HSM + "requests.py"):
         "user_name: $USER only when the uid has no passwd entry, not a setting",
+    ("hsm context.note (stderr messages)", HSM + "scan.py"):
+        "stderr_progress: the progress line, flushed, from the scan's reporter thread",
 }
 BYPASS_SKIP = ()
 # twin-facts: one fact written in several files, often in two languages. (fact, homes), a home

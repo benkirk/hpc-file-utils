@@ -12,7 +12,7 @@ import sys
 from hpc_file_utils.hsm import PROG
 from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
-from hpc_file_utils.hsm.context import Context
+from hpc_file_utils.hsm.context import Context, note
 from hpc_file_utils.hsm.gpfs import load_gpfs
 from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
 
@@ -164,29 +164,28 @@ def main(argv=None):
         return 0
 
     if args.mode == "migrate":
-        print(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}",
-              file=sys.stderr)
+        note(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}")
         return 2
 
     ld = writable_log_dir()
     if ld is None:
-        print("No writable logdir found!!", file=sys.stderr)
+        note("No writable logdir found!!")
         return 1
 
     if not args.paths:
-        print(f"{PROG} {args.mode} : No arguments specified\n\n{USAGE}", file=sys.stderr)
+        note(f"{PROG} {args.mode} : No arguments specified\n\n{USAGE}")
         return 1
     try:
         targets = resolve_all(args.paths, PROG)
     except PathError as exc:
-        print(exc, file=sys.stderr)
+        note(exc)
         return 1
     if args.threads < 1:
-        print(f"{PROG}: --threads must be at least 1", file=sys.stderr)
+        note(f"{PROG}: --threads must be at least 1")
         return 1
 
     ctx = Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
-                     verbose=args.verbose, json=args.json, readable=args.readable)
+                  verbose=args.verbose, json=args.json, readable=args.readable)
     try:
         if args.mode == "recall":
             previous = _exit_on_signals()
@@ -199,7 +198,7 @@ def main(argv=None):
         else:
             rc = st.do_inspect(ctx, targets)
     except KeyboardInterrupt:
-        print(f"\n{PROG} {args.mode}: interrupted", file=sys.stderr)
+        note(f"\n{PROG} {args.mode}: interrupted")
         return 130
     if args.json:
         json.dump({"tool": PROG, "mode": args.mode, "log_dir": ld,
