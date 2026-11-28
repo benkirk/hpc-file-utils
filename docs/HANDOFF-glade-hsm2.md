@@ -28,8 +28,11 @@ buys:
   - Switching over is the user's call.
 - **Offline detection:** lite `gpfs_stat_x` with a per-file heuristic fallback. This is already
   in the bash scanner (#32); reuse that code.
-- **Small-file immutability gap:** fix it in glade_hsm2 by calling `mmchattr` ourselves on the
-  resident small files (Phase 3).
+- **Small-file immutability gap:** fix it in glade_hsm2 with a hybrid (Phase 3).
+  - Clear immutability ourselves (`mmchattr`) on the resident files we can.
+  - Hand the HSM service only the files that need it: the offline ones, plus any resident ones we
+    could not clear.
+  - The full list is the fallback.
 - **Do not change** the system-side scripts in `/glade/u/CS_HSM` (owned by another admin).
 
 ## Facts this rests on
@@ -115,7 +118,12 @@ Read `tools/glade_hsm/NOTES.md` first. Summary:
   `--force` skips it.
 
 ## Intentional differences from bash (document each in the README and the PR)
-- **Immutability gap closed (Phase 3).**
+- **Immutability gap closed (Phase 3, hybrid).**
+  - The user's own small files become writable as soon as the request is confirmed, instead of
+    after the whole tape recall.
+  - The rest go to the service in the `.filelist`, so the `.filelist` can now also contain
+    resident files. The service's recall rule only recalls migrated files, so these cost no tape
+    work.
 - **`inspect` "HSM Suitability"** uses the policy's rule: on disk > 100 MB, `nlink == 1`,
   < 19000 GB.
 - **Migrate is rename-only.** `os.rename`; EXDEV is an error, never a copy.
@@ -140,7 +148,8 @@ hpc_file_utils/hsm/
   classify.py   state on disk|migrated|premigrated (+immutable, compressed); heuristic fallback
   requests.py   labels, timestamps, log/filelist writers (temp file in log_dir + os.replace)
   confirm.py    GLADE_HSM_TTY prompt
-  immutable.py  Phase 3: batched `mmchattr -E <now> -i no`
+  immutable.py  Phase 3: clear_immutable(paths) -> (cleared, failed): batched
+                `mmchattr -E <now> -i no` (or gpfs_fcntl if that works as a user)
   tests/        unit tests (FakeGpfs, tmp trees, env overrides)
 ```
 
@@ -163,12 +172,34 @@ hpc_file_utils/hsm/
      policy makes it immutable again later. Also try `gpfs_fcntl(GPFS_FCNTL_SET_IMMUTABLE /
      SET_EXPIRATION_TIME)` via ctypes on an `O_RDONLY` fd as a fork-free option, keeping
      whichever works.
-   - **Then implement:** after confirmation, for resident files under the requested
-     `COLD_STORAGE*` paths that are immutable (`ia_flags` bit), clear immutability in batches of
-     about 200 files per call. Skip offline files, because the system recall handles them.
-     Report counts and the files without write permission ("ask the owner or support").
-   - **Ordering:** write the `.filelist` first, then run `mmchattr`. A failure must not block
-     the recall request.
+   - **Then implement the hybrid** (user's decision, 2026-11-27). The candidates are resident
+     files under the requested `COLD_STORAGE*` paths that are immutable (`ia_flags` bit).
+     After confirmation:
+     1. **Clear what we can.** Run `clear_immutable()` in batches of about 200 files per call,
+        but only on files we can write (`os.access(W_OK)`; skip the rest without trying).
+        Always pass `-E <now>`, mirroring the service's `set_immutable.pl unset`, so the
+        weekly policy's 7-day window starts now. Without it the next weekly run would make
+        the files immutable again at once.
+     2. **Hand the rest to the service.** The `.filelist` gets the offline files plus every
+        candidate not cleared: no write permission, or any `mmchattr` failure. The service
+        clears those as root.
+     3. **Degrade fully.** If user-side clearing does not work at all (Phase 3's test fails, or
+        the first batch fails with a permission or "not supported" error), put every candidate
+        in the list. That is the old full-list approach. `--no-local-immutable`, or
+        `GLADE_HSM_LOCAL_IMMUTABLE=0`, forces this mode, for example if the HSM admins prefer
+        root to do all of it or change the expiration-time convention.
+   - **Leave offline files to the service.** It clears their immutability only after the data
+     is back, so a stub cannot be modified before its recall.
+   - **Ordering:** confirm, then clear, then write the `.filelist`. The clearing results decide
+     what goes in the list. Declining changes nothing. If only resident files remain and all were
+     cleared, write no `.filelist` at all.
+   - **Messaging:** "N files are now writable; M files queued for the HSM service (offline,
+     or not ours to change)". Add the counts to the request `.log` too.
+   - **Tests:**
+     - unit tests with a fake `clear_immutable()`: all cleared, some failed, none possible;
+     - assert the list contents in each mode;
+     - parity with bash now holds only in `--no-local-immutable` mode, and then only for the
+       offline subset. Document this.
 4. **`migrate`:** guard rails, `os.rename`, migrate logs. Parity on moved paths and logs.
 5. **Deploy and docs.**
    - Add `glade_hsm2` to the `--help` check in `deploy/Makefile`.
