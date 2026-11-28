@@ -16,6 +16,7 @@ requests is in [tools/glade_hsm/NOTES.md](../../tools/glade_hsm/NOTES.md).
 glade_hsm2 status  <dir(s)> <file(s)>    where data under COLD_STORAGE stands, and its requests
 glade_hsm2 inspect <dir(s)>              how much of a tree the HSM would move to tape
   --threads N   scanner threads (default 16)
+  --readable    count only files you can read, as bash glade_hsm does (find -readable); slower
   -v            more detail: each request's log, scan statistics, the service's full status
   --json        the results as one JSON document
 ```
@@ -44,8 +45,10 @@ For a directory it prints:
   Recalls normally start within about 30 minutes of a request; migration runs weekly.
 ```
 
-- **Totals**: the same numbers as the bash tool. Only files you can read are counted (bash
-  uses `find -readable`); anything skipped is reported.
+- **Totals**: the same quantities as the bash tool. By default every regular file in the
+  directories you can list is counted, like `find -type f`. bash counts only files you can
+  read (`find -readable`); `--readable` does the same and gives bash's exact numbers.
+  Directories that cannot be listed are reported.
 - **HSM state**: what the weekly migration has done and will do, by its own rule. A file
   moves to tape when it has more than 100 MiB allocated on disk (after compression), is not
   hard-linked, and is under 19000 GiB. Every file under `COLD_STORAGE*` becomes immutable
@@ -91,9 +94,9 @@ migration would move if the tree were under `COLD_STORAGE`, by the rule above.
   batches: the thread that lists a directory queues its subdirectories and hands its files
   out in batches of 256, so that every thread stats the files of one huge directory
   (`scan.py`).
-- **One metadata call per file, not two.** bash's `find -readable` costs an `access()` per
-  file, a second round trip. glade_hsm2 skips it for files you own: under POSIX ACLs the
-  owner mode bits decide. For other files it still calls `access()`, so the counts match bash.
+- **One metadata call per file.** By default nothing else is asked about a file.
+  `--readable` adds the `access()` that bash's `find -readable` makes, a second round trip
+  (~25% slower), except for files you own: under POSIX ACLs their owner mode bits decide.
 - **Reads only.** Phase 1 writes nothing.
 
 ## Differences from bash glade_hsm
@@ -119,7 +122,9 @@ differences in what people see:
 7. **An unknown subcommand exits 2**; bash prints the usage and exits 0. Duplicate
    arguments are dropped.
 8. **File names with spaces work** as arguments; bash splits them.
-9. **New options**: `--threads`, `-v`, `--json`.
+9. **Unreadable files are counted by default** (`find -type f`; they still occupy disk and
+   tape). bash counts only readable ones (`find -readable`); `--readable` restores that.
+10. **New options**: `--threads`, `--readable`, `-v`, `--json`.
 
 ## Tests
 

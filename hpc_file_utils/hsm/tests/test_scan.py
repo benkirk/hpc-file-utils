@@ -67,15 +67,16 @@ def test_unreadable_files_and_dirs_are_counted_separately(tree):
     os.chmod(tree / "a/b/small.txt", 0)
     os.chmod(tree / "a/b/c", 0)
     try:
-        t = scan(str(tree), threads=4)
+        t = scan(str(tree), threads=4, readable_only=True)
+        t_all = scan(str(tree), threads=4)
     finally:
         os.chmod(tree / "a/b/c", 0o755)
         os.chmod(tree / "a/b/small.txt", 0o644)
     assert t.unreadable_files == 1
     assert t.unreadable_dirs == 1
     assert t.files == NFILES - 2          # small.txt, and zero inside the unreadable dir
-    t = scan(str(tree), threads=4, readable_only=False)
-    assert t.unreadable_files == 0
+    assert t_all.unreadable_files == 0    # the default: like find -type f
+    assert t_all.files == NFILES - 1      # only the file in the unreadable dir is missed
 
 
 def test_missing_root_is_an_unreadable_dir(tmp_path):

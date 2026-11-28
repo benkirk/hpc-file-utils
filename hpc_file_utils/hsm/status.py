@@ -14,8 +14,9 @@ class Context:
     """What every subcommand needs: options, libgpfs, the request directory."""
 
     def __init__(self, log_dir, gpfs=None, threads=16, verbose=False, json=False,
-                 progress=True, now=None, out=None):
+                 progress=True, now=None, out=None, readable=False):
         self.log_dir = log_dir
+        self.readable = readable
         self.gpfs = gpfs
         self.threads = threads
         self.verbose = verbose
@@ -41,7 +42,7 @@ class Context:
 
     def scan(self, root, collect_offline=False):
         prog = stderr_progress if (self.progress and not self.json) else None
-        return scan(root, threads=self.threads, gpfs=self.gpfs, readable_only=True,
+        return scan(root, threads=self.threads, gpfs=self.gpfs, readable_only=self.readable,
                     collect_offline=collect_offline, progress=prog)
 
 

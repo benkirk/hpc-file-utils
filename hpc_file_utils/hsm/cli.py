@@ -111,6 +111,9 @@ def build_parser():
                         help="migrate: limit migrated files to a single tape copy")
     common.add_argument("--threads", type=int, default=DEFAULT_THREADS, metavar="N",
                         help=f"scanner threads (default {DEFAULT_THREADS})")
+    common.add_argument("--readable", action="store_true",
+                        help="count only files you can read, like find -readable and the bash "
+                             "glade_hsm (slower: one more metadata call per file you do not own)")
     common.add_argument("-v", "--verbose", action="store_true",
                         help="more detail: request logs, scan statistics, service status")
     common.add_argument("--json", action="store_true",
@@ -160,11 +163,12 @@ def main(argv=None):
         return 1
 
     ctx = st.Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
-                     verbose=args.verbose, json=args.json)
+                     verbose=args.verbose, json=args.json, readable=args.readable)
     rc = st.do_status(ctx, targets) if args.mode == "status" else st.do_inspect(ctx, targets)
     if args.json:
         json.dump({"tool": PROG, "mode": args.mode, "log_dir": ld,
                    "gpfs": ctx.gpfs is not None, "threads": args.threads,
+                   "readable": args.readable,
                    "results": ctx.records}, sys.stdout, indent=1)
         print()
     return rc

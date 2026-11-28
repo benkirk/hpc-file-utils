@@ -178,8 +178,11 @@ hpc_file_utils/hsm/
    login node): bash ran at 3.6k files/s, not the 1.6k/s assumed above (its `find` and
    scanner run as a pipeline). glade_hsm2 ran at 1.6k files/s with 1 thread, 19.6k with 16
    and 21.9k with 32, so 5–6×, short of the 10× target. The limit is the GPFS client's system
-   CPU (~80 µs per metadata call), and the per-file `access()` that keeps `find -readable`
-   parity costs ~25%.
+   CPU (~80 µs per metadata call). The per-file `access()` behind bash's `find -readable` cost
+   ~25%, so it became opt-in: `--readable` (user, 2026-11-28). The default counts every file
+   it can stat. In the default mode it ran at 16.8k–25.8k files/s on four more cesm trees
+   (4.6–7.1×), and took 237 s on the 5.16M-file uiuc0017 root against bash's 1,588 s (6.7×;
+   547 s with `--readable`).
    `status` also reports in-flight recalls and migrations (user, 2026-11-28).
    - Build the package skeleton, `gpfs.py`, `scan.py` and `classify.py`, plus the
      `glade_hsm2 status|inspect` subcommands and their unit tests.

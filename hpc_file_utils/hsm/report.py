@@ -121,13 +121,11 @@ def state_lines(t, cold_storage=True):
 
 def scan_note_lines(t, threads, verbose=False):
     out = []
-    if t.unreadable_files or t.unreadable_dirs:
-        bits = []
-        if t.unreadable_files:
-            bits.append(plural(t.unreadable_files, "file"))
-        if t.unreadable_dirs:
-            bits.append(plural(t.unreadable_dirs, "directory", "directories"))
-        out.append(f"  Not counted (not readable by you): {', '.join(bits)}")
+    if t.unreadable_dirs:
+        out.append(f"  Not counted: the contents of {plural(t.unreadable_dirs, 'directory', 'directories')}"
+                   " you cannot list")
+    if t.unreadable_files:
+        out.append(f"  Not counted (--readable): {plural(t.unreadable_files, 'file')} you cannot read")
     if t.errors:
         out.append(f"  Errors: {plural(t.errors, 'file')} could not be examined")
     if verbose:

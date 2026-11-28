@@ -7,8 +7,10 @@ file, so every worker both lists directories and stats their files: workers shar
 queue of directories, and each one lists a directory, queues its subdirectories and
 classifies its regular files.
 
-What is counted matches `find <dir> -readable -type f` (the bash tool): regular files only
-(symlinks are not followed), and with readable_only, only files the caller may read.
+What is counted matches `find <dir> -type f`: regular files only (symlinks are not
+followed), in the directories the caller can list. With readable_only it matches
+`find <dir> -readable -type f`, what the bash tool counts: only files the caller may read,
+which costs an access() (a second metadata round trip) per file the caller does not own.
 """
 
 import collections
@@ -203,7 +205,7 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline):
             queue.done(subdirs)
 
 
-def scan(root, threads=16, gpfs=None, readable_only=True, collect_offline=False,
+def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False,
          progress=None, progress_interval=10.0):
     """Totals for the tree under root (a directory).
 

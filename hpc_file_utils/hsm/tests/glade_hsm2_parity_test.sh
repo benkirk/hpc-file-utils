@@ -7,6 +7,8 @@
 #     and HSM Suitability where the two rules agree (the documented difference elsewhere)
 #   - status <each file>: the same (path, state) set
 #   - a recall log planted in log_dir is found by both
+# glade_hsm2 runs with --readable (bash counts find -readable files); its default counts every
+# regular file, which is checked once against the one unreadable file in the tree.
 # A sparse file stands in for an offline one (the size heuristic), as in
 # tools/glade_hsm/tests/glade_hsm_recall_test.sh.
 
@@ -67,7 +69,7 @@ status=0
 out="${scratch}/out"
 mkdir -p "${out}"
 bash_run() { bash "${bash_tool}" "$@" 2>&1; }
-hsm2_run() { "${py}" -m hpc_file_utils.hsm "$@" --json; }
+hsm2_run() { "${py}" -m hpc_file_utils.hsm "$@" --readable --json; }
 compare() { "${py}" "${here}/parity_compare.py" "$@" || status=1; }
 
 echo "# status <COLD_STORAGE dir>"
@@ -75,6 +77,20 @@ bash_run status "${cold}" > "${out}/bash-status.txt"
 hsm2_run status "${cold}" > "${out}/hsm2-status.json" || { echo "FAIL - glade_hsm2 status"; status=1; }
 compare totals "${out}/bash-status.txt" "${out}/hsm2-status.json"
 compare logs "${out}/bash-status.txt" "${out}/hsm2-status.json" "${cold}"
+
+echo "# status <COLD_STORAGE dir>, glade_hsm2's default (no --readable)"
+"${py}" -m hpc_file_utils.hsm status --json "${cold}" > "${out}/hsm2-status-all.json"
+counts="$("${py}" -c 'import json, sys
+n = [json.load(open(f))["results"][0]["totals"]["files"] for f in sys.argv[1:]]
+print(n[0], n[1])' "${out}/hsm2-status.json" "${out}/hsm2-status-all.json")"
+read -r n_readable n_all <<< "${counts}"
+extra=0
+[[ $(id -u) -ne 0 ]] && extra=1           # the chmod 000 file, when not root
+if [[ ${n_all} -eq $(( n_readable + extra )) ]]; then
+    echo "ok   - default counts the unreadable file too: ${n_all} = ${n_readable} + ${extra}"
+else
+    echo "FAIL - default: ${n_all} files, --readable: ${n_readable}, expected +${extra}"; status=1
+fi
 
 echo "# inspect <COLD_STORAGE dir>"
 bash_run inspect "${cold}" > "${out}/bash-inspect.txt"
