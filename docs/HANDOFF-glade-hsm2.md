@@ -174,7 +174,8 @@ hpc_file_utils/hsm/
 ## Phases (one PR each)
 1. **Read-only: scanner, `status`, `inspect`.** Done (2026-11-28, the Phase 1 PR): see
    [hpc_file_utils/hsm/README.md](../hpc_file_utils/hsm/README.md). Parity: the same totals as bash on a scratch
-   tree, 8 real COLD_STORAGE dirs and five 170–200k-file cesm trees. Timing (cold, derecho
+   tree, 8 real COLD_STORAGE dirs, five 168k–196k-file cesm trees and the
+   5.16M-file uiuc0017 root. Timing (cold, derecho
    login node): bash ran at 3.6k files/s, not the 1.6k/s assumed above (its `find` and
    scanner run as a pipeline). glade_hsm2 ran at 1.6k files/s with 1 thread, 19.6k with 16
    and 21.9k with 32, so 5–6×, short of the 10× target. The limit is the GPFS client's system

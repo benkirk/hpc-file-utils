@@ -5,8 +5,10 @@
   parity_compare.py logs   <bash.txt> <hsm2.json> <dir>
 
 Prints one 'ok'/'FAIL' line per check; exits 1 on any failure. Used by
-glade_hsm2_parity_test.sh (the bash tool prints sizes with 2 decimals, so glade_hsm2's
-exact byte counts are formatted the same way before comparing).
+glade_hsm2_parity_test.sh. Counts are compared exactly. Sizes are compared only to the
+precision bash prints (2 decimals of the largest unit: 10 KiB at MiB scale, ~11 TiB at
+PiB scale), by formatting glade_hsm2's exact byte counts the same way; below 1 KiB bash
+prints bytes, which the parity test uses for an exact check.
 """
 
 import collections

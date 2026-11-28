@@ -51,8 +51,9 @@ For a directory it prints:
   Directories that cannot be listed are reported.
 - **HSM state**: what the weekly migration has done and will do, by its own rule. A file
   moves to tape when it has more than 100 MiB allocated on disk (after compression), is not
-  hard-linked, and is under 19000 GiB. Every file under `COLD_STORAGE*` becomes immutable
-  10 minutes after it lands there, and again 7 days after a recall.
+  hard-linked, and is under 19000 GiB. The same weekly run makes every file under
+  `COLD_STORAGE*` immutable once it was last modified more than 10 minutes before the run and
+  any recall was more than 7 days ago.
 - **Requests**: recall and migrate requests from the last 31 days, in the request directory
   or its `completed/` subdirectory, for this path, a parent of it or a subdirectory. A recall
   is *queued* until the service picks it up (it checks about every 30 minutes), then *in
@@ -130,7 +131,9 @@ differences in what people see:
 
 - `pytest hpc_file_utils/hsm/tests` runs the unit tests anywhere: no GPFS, no `/glade`.
 - `glade_hsm2_parity_test.sh` runs both tools on a scratch tree and compares the numbers,
-  per-file states and found logs (`parity_compare.py`). It skips where GNU find is missing
+  per-file states and found logs (`parity_compare.py`). Counts are compared exactly. Sizes
+  are compared to the 2 decimals bash prints, and exactly on a sub-KiB subtree, where bash
+  prints bytes. It skips where GNU find is missing
   (macOS).
 - `dev/stage_hsm2_testdata.sh <root>` built the long-lived test area on campaign storage
   (2026-11-28). Its `MANIFEST` lists each file's expected fate.

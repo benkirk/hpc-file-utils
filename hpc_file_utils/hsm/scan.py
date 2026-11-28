@@ -44,6 +44,7 @@ class Totals:
         self.error_messages = []
         self.offline_paths = None      # a list when the scan collects them
         self.seconds = 0.0
+        self.max_batches = 0           # most file batches ever queued at once (scan() sets it)
 
     def add(self, info):
         self.files += 1
@@ -99,49 +100,59 @@ class Totals:
 
 
 BATCH = 256          # files per work unit handed to other threads
+DIR, FILES = "dir", "files"
 
 
 class _Queue:
-    """Work still to do: directories to list and batches of files to classify, plus how
-    many items are queued or in hand (pending)."""
+    """Work still to do: batches of files to classify, served first so they never pile up
+    in memory, then directories to list (depth first), plus how many items are queued or
+    in hand (pending)."""
 
     def __init__(self, roots):
-        self.items = collections.deque((DIR, r) for r in roots)
-        self.pending = len(self.items)
+        self.files = collections.deque()
+        self.dirs = collections.deque(roots)
+        self.pending = len(self.dirs)
+        self.max_batches = 0           # high-water mark of queued file batches
         self.cond = threading.Condition()
 
     def get(self):
         """The next (kind, payload), or None once everything is done."""
         with self.cond:
-            while not self.items and self.pending:
+            while not self.files and not self.dirs and self.pending:
                 self.cond.wait()
-            return self.items.pop() if self.items else None
+            if self.files:
+                return FILES, self.files.popleft()
+            if self.dirs:
+                return DIR, self.dirs.pop()
+            return None
 
-    def put(self, kind, payload):
-        """More work, found while doing an item taken by get()."""
+    def put_files(self, batch):
+        """A batch of files found while listing a directory taken by get()."""
         with self.cond:
-            self.items.appendleft((kind, payload))     # oldest first: batches before deep dirs
+            self.files.append(batch)
+            self.max_batches = max(self.max_batches, len(self.files))
             self.pending += 1
             self.cond.notify()
 
     def done(self, subdirs=()):
         """The item taken by get() is finished; subdirs are still to list."""
         with self.cond:
-            self.items.extend((DIR, d) for d in subdirs)
+            self.dirs.extend(subdirs)
             self.pending += len(subdirs) - 1
             if subdirs or not self.pending:
                 self.cond.notify_all()
 
 
-DIR, FILES = "dir", "files"
-
-
-def _worker(queue, totals, gpfs, readable_only, collect_offline):
+def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
     """Take directories and file batches until none are left.
 
     A directory is listed by one thread; its subdirectories go back on the queue, and its
     files are handed out in batches of BATCH so that the files of one huge directory are
     stat'ed by every thread (the stat, ~0.5 ms cold, is the cost; the listing is ~15 us).
+
+    An unexpected exception (not an OSError about one file or directory) is recorded in
+    failures and the worker carries on, so the walk still terminates; scan() then raises
+    it rather than return a short count as if complete.
     """
     access, R_OK = os.access, os.R_OK
     myuid = os.getuid()
@@ -167,20 +178,10 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline):
             if collect_offline and info.state == MIGRATED:
                 totals.offline_paths.append(p)
 
-    while True:
-        item = queue.get()
-        if item is None:
-            return
-        kind, payload = item
-        if kind == FILES:
-            try:
-                classify_files(payload)
-            finally:
-                queue.done()
-            continue
-        subdirs, batch = [], []
+    def list_dir(d, subdirs):
+        batch = []
         try:
-            with os.scandir(payload) as it:
+            with os.scandir(d) as it:
                 totals.dirs += 1
                 for e in it:
                     try:
@@ -194,13 +195,27 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline):
                         continue
                     batch.append(e.path)
                     if len(batch) >= BATCH:
-                        queue.put(FILES, batch)
+                        queue.put_files(batch)
                         batch = []
-            classify_files(batch)              # the remainder: this thread does it
         except OSError as exc:
             totals.unreadable_dirs += 1
             if len(totals.error_messages) < MAX_ERROR_MESSAGES:
-                totals.error_messages.append(f"{payload}: {exc.strerror}")
+                totals.error_messages.append(f"{d}: {exc.strerror}")
+        classify_files(batch)                  # the remainder: this thread does it
+
+    while True:
+        item = queue.get()
+        if item is None:
+            return
+        kind, payload = item
+        subdirs = []
+        try:
+            if kind == FILES:
+                classify_files(payload)
+            else:
+                list_dir(payload, subdirs)
+        except Exception as exc:               # noqa: BLE001 - re-raised by scan()
+            failures.append(exc)
         finally:
             queue.done(subdirs)
 
@@ -220,8 +235,9 @@ def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False
         if collect_offline:
             t.offline_paths = []
         parts.append(t)
+    failures = []
     workers = [threading.Thread(target=_worker, daemon=True,
-                                args=(queue, p, gpfs, readable_only, collect_offline))
+                                args=(queue, p, gpfs, readable_only, collect_offline, failures))
                for p in parts]
     for w in workers:
         w.start()
@@ -242,6 +258,8 @@ def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False
     stop.set()
     if reporter is not None:
         reporter.join()
+    if failures:
+        raise failures[0]
 
     total = Totals()
     if collect_offline:
@@ -249,6 +267,7 @@ def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False
     for p in parts:
         total.merge(p)
     total.seconds = time.monotonic() - t0
+    total.max_batches = queue.max_batches
     return total
 
 

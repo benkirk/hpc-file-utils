@@ -132,3 +132,15 @@ def test_inspect(capsys, env):
     # the hard-linked pair is not suitable (the policy needs nlink == 1); bash counts all 3
     assert "HSM Suitability: 1 file, " in out
     assert "stays on disk: hard-linked" in out
+
+
+def test_unknown_request_line_with_a_readable_filelist(capsys, cold):
+    """A recall log in no known format still shows up (as 'listed files'), not a crash."""
+    run1, logs = cold
+    ts = rq.timestamp(datetime.now())
+    name = f"recall-me-0123456789abcdef-{ts}"
+    (logs / f"{name}.log").write_text(f"{ts}: something else entirely\n")
+    (logs / f"{name}.filelist").write_text(f"{run1}/offline-1.dat\n")
+    rc, out, _ = run(capsys, "status", str(run1))
+    assert rc == 0
+    assert "(listed files): queued" in out

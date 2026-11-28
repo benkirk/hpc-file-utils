@@ -1,5 +1,5 @@
-"""scan(): the threaded walk counts what `find <dir> -readable -type f` would, the same way
-at every thread count."""
+"""scan(): the threaded walk counts what `find <dir> -type f` would (with readable_only,
+`find <dir> -readable -type f`, as bash glade_hsm), the same way at every thread count."""
 
 import os
 
@@ -118,3 +118,45 @@ def test_big_directories_are_split_into_batches(tree, monkeypatch, batch):
         t = scan(str(tree), threads=threads, collect_offline=True)
         assert (t.files, t.offline, t.dirs) == (NFILES, 1, 7)
         assert t.offline_paths == [str(tree / "a/offline.dat")]
+
+
+def test_queue_serves_file_batches_before_directories():
+    from hpc_file_utils.hsm.scan import DIR, FILES, _Queue
+    q = _Queue(["/r"])
+    assert q.get() == (DIR, "/r")
+    q.put_files(["/r/f1"])
+    q.put_files(["/r/f2"])
+    q.done(["/r/a", "/r/b"])
+    assert [q.get() for _ in range(2)] == [(FILES, ["/r/f1"]), (FILES, ["/r/f2"])]
+    assert q.get() == (DIR, "/r/b")                    # then depth first
+
+
+def test_file_batches_do_not_pile_up(tmp_path, monkeypatch):
+    """Batches are taken before the next directory is listed, so at most one directory's
+    worth waits in memory (the first cut queued every batch until the walk ended)."""
+    from hpc_file_utils.hsm import scan as scan_mod
+    root = tmp_path.resolve()
+    for d in range(4):
+        (root / f"d{d}").mkdir()
+        for f in range(30):
+            real(root / f"d{d}" / f"f{f}", 1)
+    monkeypatch.setattr(scan_mod, "BATCH", 4)
+    t = scan(str(root), threads=1)
+    assert t.files == 120
+    assert t.max_batches <= 30 // 4
+
+
+def test_an_unexpected_worker_error_is_raised_not_a_short_count(tree, monkeypatch):
+    from hpc_file_utils.hsm import scan as scan_mod
+    real_classify = scan_mod.classify
+    boom = str(tree / "e" / "f07")
+
+    def flaky(path, gpfs=None):
+        if path == boom:
+            raise RuntimeError("bug in a worker")
+        return real_classify(path, gpfs)
+
+    monkeypatch.setattr(scan_mod, "classify", flaky)
+    for threads in (1, 4):
+        with pytest.raises(RuntimeError, match="bug in a worker"):
+            scan(str(tree), threads=threads)

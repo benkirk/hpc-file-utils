@@ -4,7 +4,9 @@
 # Both tools run on the same scratch tree (GLADE_HSM_ROOTS, a scratch log_dir) and their
 # results are compared by numbers, states and paths, not text (parity_compare.py):
 #   - status <dir>, inspect <dir>: Total Files / Offline / Premigrated / On Disk / True Size,
-#     and HSM Suitability where the two rules agree (the documented difference elsewhere)
+#     and HSM Suitability where the two rules agree (the documented difference elsewhere).
+#     Counts are exact; sizes only to the 2 decimals bash prints, so a subtree under 1 KiB
+#     (printed in bytes) checks the byte sums exactly.
 #   - status <each file>: the same (path, state) set
 #   - a recall log planted in log_dir is found by both
 # glade_hsm2 runs with --readable (bash counts find -readable files); its default counts every
@@ -36,7 +38,7 @@ mkdir -p "${log_dir}"
 MiB=1048576
 cold="${scratch}/campaign/proj/COLD_STORAGE/run1"
 warm="${scratch}/campaign/proj/data"
-mkdir -p "${cold}/a/b" "${cold}/with space" "${warm}"
+mkdir -p "${cold}/a/b" "${cold}/with space" "${cold}/tiny/sub" "${warm}"
 
 # COLD_STORAGE tree: rules agree on every file here
 truncate -s 200M "${cold}/offline-1.dat"                       # no blocks: reads as offline
@@ -45,6 +47,8 @@ head -c $((110 * MiB)) /dev/urandom > "${cold}/a/b/big.dat"   # resident, > 100 
 : > "${cold}/empty.txt"
 for i in $(seq 1 150); do echo "${i}" > "${cold}/a/b/small-${i}.txt"; done
 echo x > "${cold}/with space/x y.txt"
+for i in 1 2 3 4 5 6 7; do printf '%*s' $((i * 13)) '' > "${cold}/tiny/t${i}"; done   # 364 bytes
+printf 'odd size\n' > "${cold}/tiny/sub/s"
 ln -s offline-1.dat "${cold}/link.dat"                         # symlink: counted by neither
 if [[ $(id -u) -ne 0 ]]; then
     echo secret > "${cold}/a/unreadable.txt"; chmod 000 "${cold}/a/unreadable.txt"
@@ -91,6 +95,11 @@ if [[ ${n_all} -eq $(( n_readable + extra )) ]]; then
 else
     echo "FAIL - default: ${n_all} files, --readable: ${n_readable}, expected +${extra}"; status=1
 fi
+
+echo "# status <sub-KiB dir>: byte sums exact"
+bash_run status "${cold}/tiny" > "${out}/bash-tiny.txt"
+hsm2_run status "${cold}/tiny" > "${out}/hsm2-tiny.json" || { echo "FAIL - glade_hsm2 status tiny"; status=1; }
+compare totals "${out}/bash-tiny.txt" "${out}/hsm2-tiny.json"
 
 echo "# inspect <COLD_STORAGE dir>"
 bash_run inspect "${cold}" > "${out}/bash-inspect.txt"

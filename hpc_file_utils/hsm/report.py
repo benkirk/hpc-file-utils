@@ -112,8 +112,8 @@ def state_lines(t, cold_storage=True):
         writable = t.readonly_known - t.readonly
         if writable:
             out.append(f"    {plural(writable, 'file')} not yet immutable "
-                       "(made immutable at the next weekly migration, 10 minutes after "
-                       "creation or 7 days after a recall)")
+                       "(made immutable at the next weekly migration once last modified "
+                       "over 10 minutes before it and over 7 days past any recall)")
         else:
             out.append("    all files are immutable (read-only until recalled)")
     return out
@@ -163,8 +163,10 @@ def request_lines(reqs, path, progress=None, now=None, verbose=False):
                 scope = plural(r.nfiles, "file")
             elif r.relation == "this":
                 scope = "this path"
-            else:
+            elif r.relation in _RELATION and r.target:
                 scope = f"{_RELATION[r.relation]} '{r.target}'"
+            else:
+                scope = "listed files"         # e.g. a request line in an unknown format
             head = f"    recall  {when(r.submitted)}  {r.user} ({scope}): "
             if r.state == QUEUED:
                 age = (now - r.submitted).total_seconds() if r.submitted else 0
