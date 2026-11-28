@@ -42,7 +42,7 @@ get_confirmation()
         return 0
     else
         printf "%b" "${msg} " # <-- interprets any \n in ${msg}
-        read -n 1 -r reply </dev/tty
+        read -n 1 -r reply <"${GLADE_HSM_TTY:-/dev/tty}" # <-- overridable for testing
         echo
         if [[ ${reply} =~ ^[Yy]$ ]]; then
             confirmed=1

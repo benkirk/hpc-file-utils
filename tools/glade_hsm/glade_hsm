@@ -35,6 +35,19 @@ log_dir="${log_dir:-/glade/u/CS_HSM/requests}"
 
 [[ -w ${log_dir} ]] || { echo "No writable logdir found!!"; exit 1; }
 
+# Campaign Storage roots - can be overridden for testing
+read -r -a campaign_roots <<< "${GLADE_HSM_ROOTS:-/glade/campaign/ /gpfs/csfs1/}"
+
+# is <pathname> under one of the Campaign Storage roots?
+in_campaign ()
+{
+    local root
+    for root in "${campaign_roots[@]}"; do
+        [[ ${1} == "${root}"* ]] && return 0
+    done
+    return 1
+}
+
 
 
 #----------------------------------------------------------------------------
@@ -215,27 +228,19 @@ parse_args ()
                             fullpath="$( cd "${1}" >/dev/null 2>&1 && pwd )"
                             # then canonicalize
                             fullpath="$(realpath ${fullpath})"
-                            case "${fullpath}" in
-                                "/glade/campaign/"*|"/gpfs/csfs1/"*)
-                                    DIRLIST+=( ${fullpath} ) # save directory in an array for later
-                                    ;;
-                                *)
-                                    echo "Invalid directory: ${fullpath} - ${progname} only functions on Campaign Storage."
-                                    exit 1
-                                    ;;
-                            esac
+                            in_campaign "${fullpath}" || {
+                                echo "Invalid directory: ${fullpath} - ${progname} only functions on Campaign Storage."
+                                exit 1
+                            }
+                            DIRLIST+=( ${fullpath} ) # save directory in an array for later
 
                         elif [[ -f ${1} ]]; then
                             fullpath="$(realpath "${1}")"
-                            case "${fullpath}" in
-                                "/glade/campaign/"*|"/gpfs/csfs1/"*)
-                                    FILELIST+=( ${fullpath} ) # save file in an array for later
-                                    ;;
-                                *)
-                                    echo "Invalid file: ${fullpath} - ${progname} only functions on Campaign Storage."
-                                    exit 1
-                                    ;;
-                            esac
+                            in_campaign "${fullpath}" || {
+                                echo "Invalid file: ${fullpath} - ${progname} only functions on Campaign Storage."
+                                exit 1
+                            }
+                            FILELIST+=( ${fullpath} ) # save file in an array for later
 
                         else
                             # unknown option
@@ -301,24 +306,22 @@ check_file_state()
 
     status="INVALID"
 
-    read nblocks true_size < <(stat --format="%b %s" ${file})
-    ondisk_size=$(( ${nblocks} * ${GPFS_BLOCKSIZE} ))
-    ratio=$(( ${ondisk_size} / ${true_size} ))
+    read -r nblocks true_size < <(stat --format="%b %s" "${file}")
+    ondisk_size=$(( nblocks * GPFS_BLOCKSIZE ))
 
 #     cat <<EOF
 # file: ${file}
 # nblocks: ${nblocks}
 # true_size:   ${true_size}
 # ondisk_size: ${ondisk_size}
-# ratio:       ${ratio}
 # EOF
 
-    # we only migrate 'large' files'; (>100MiB).
-    # for tiny files less than our blocksize are never migrated, and the ratio is inappropriate
-    if [[ ${true_size} -lt ${HSM_THRESHOLD_SIZE_CHECK} ]]; then
-        status="on disk"
-    else
-        [[ 1 -eq ${ratio} ]] && status="on disk" || status="migrated"
+    # we only migrate 'large' files (>~100MiB); smaller (and empty) files are always on disk.
+    # same rule as libexec/glade_hsm_scan_filelist.py: offline only when the true size is more
+    # than 100x the on-disk size, so (auto-)compressed files are not mistaken for migrated ones.
+    status="on disk"
+    if [[ ${true_size} -gt ${HSM_THRESHOLD_SIZE_CHECK} && ${true_size} -gt $(( 100 * ondisk_size )) ]]; then
+        status="migrated"
     fi
 
     #${MMLSATTR} -L "${file}" | grep -c -e OFFLINE -e IBMTPS >/dev/null 2>&1 && status="migrated" || status="on disk"
@@ -469,8 +472,12 @@ recall_files ()
     [[ ${#FILELIST[@]} -eq 0 ]] && return
 
     # create a single filelist from all offline files in ${FILELIST[@]}
-    local input_file_list="$(mktemp)"
-    local offline_file_list="$(mktemp)"
+    # the offline list is built inside ${log_dir} under a name the system process ignores, so the
+    # final mv to "*.filelist" is an atomic rename (a mv from ${TMPDIR} would be a copy across file
+    # systems, and the system process could pick up a partial list).
+    local input_file_list offline_file_list
+    input_file_list="$(mktemp)"
+    offline_file_list="$(mktemp "${log_dir}/.recall-XXXXXX")"
 
     # print the requested files NULL separated allows us to use the Python process scanner.
     filtered=()
@@ -486,6 +493,7 @@ recall_files ()
     # check for empty list
     if [[ ! -s ${offline_file_list} ]]; then
         echo "  No offline files found in input file list."
+        rm -f "${offline_file_list}"
         return
     else
         # sort the list, ensure unique, and overwrite
@@ -499,8 +507,12 @@ recall_files ()
     #local msg="Requesting recall of ${n_offline} files / ${size_offline}\nAre you sure you want to continue (y/n)?"
     local msg="Are you sure you want to continue (y/n)?"
 
-    get_confirmation ${msg} \
-        || { echo -e "not confirmed, continuing...\n"; continue; }
+    # (not inside a loop: 'continue' here would only warn, and the recall would be requested anyway)
+    if ! get_confirmation "${msg}"; then
+        echo -e "not confirmed, no recall requested.\n"
+        rm -f "${offline_file_list}"
+        return 0
+    fi
 
     #echo ${offline_file_list}
     local list_sha=$(sha256sum ${offline_file_list} | awk '{print $1}')
@@ -537,7 +549,8 @@ recall_dirs ()
         recall_request_flist="${recall_request_file}.filelist"
         # we will create a temporary list and then move the final result to avoid a race condition
         # with the system process that is triggered by the existence of a "*.filelist" file
-        recall_request_tmplist="$(mktemp)"
+        # (inside ${log_dir}, so the final mv is an atomic rename, not a copy across file systems)
+        recall_request_tmplist="$(mktemp "${log_dir}/.recall-XXXXXX")"
 
         export GLADE_HSM_RECALL_FILE_LIST=${recall_request_tmplist}
         find ${curdir} -type f -print0 | ${SCRIPTDIR}/libexec/glade_hsm_scan_filelist.py
@@ -546,8 +559,11 @@ recall_dirs ()
         # it is possible we found no files, in which case there is no temporary  list.
         if [[ -s ${recall_request_tmplist} ]]; then
 
-            get_confirmation "Are you sure you want to continue (y/n)?" \
-                || { echo -e "not confirmed, continuing...\n"; continue; }
+            if ! get_confirmation "Are you sure you want to continue (y/n)?"; then
+                echo -e "not confirmed, continuing...\n"
+                rm -f "${recall_request_tmplist}"
+                continue
+            fi
 
             cat <<EOF > ${recall_request_log}
 $(timestamp): ${USER} initiated '${curdir}' recall request
@@ -557,6 +573,7 @@ EOF
             mv -f ${recall_request_tmplist} ${recall_request_flist}
         else
             echo "  No offline files found in ${curdir}"
+            rm -f "${recall_request_tmplist}"
         fi
 
 

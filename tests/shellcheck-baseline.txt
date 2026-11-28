@@ -6,9 +6,8 @@ tools/glade_hsm/common.sh SC2148 1
 tools/glade_hsm/glade_hsm SC2034 2
 tools/glade_hsm/glade_hsm SC2046 1
 tools/glade_hsm/glade_hsm SC2068 1
-tools/glade_hsm/glade_hsm SC2104 1
 tools/glade_hsm/glade_hsm SC2124 1
-tools/glade_hsm/glade_hsm SC2155 12
+tools/glade_hsm/glade_hsm SC2155 10
 tools/glade_hsm/glade_hsm SC2206 2
 tools/glade_hsm/test.sh SC2046 1
 tools/glade_hsm/test.sh SC2155 1
