@@ -55,7 +55,8 @@ Then, before reading any code:
   ```sh
   copy=$(ssh derecho 'echo /glade/derecho/scratch/$USER/hfu-review')   # the remote user's
   rsync -a --delete --backup --backup-dir="$copy.replaced/$(date +%F-%H%M%S)" \
-        --exclude .git --exclude 'conda-env*' --exclude logs --exclude __pycache__ \
+        --exclude .git --include '/conda-env*.yaml' --exclude '/conda-env*' --exclude logs \
+        --exclude __pycache__ --exclude .pytest_cache --exclude '*.egg-info' \
         <review worktree>/ derecho:$copy/
   ssh derecho "cd $copy && make test-pbs"      # run in the background; it returns when the job ends
   ```
@@ -63,8 +64,11 @@ Then, before reading any code:
   **Never mirror into `hfu-test`.** That is the working test copy: it holds run output that
   is not in the repository, and another session may be running from it. The mirror deletes
   nothing: what the head no longer has is moved aside, into `hfu-review.replaced` beside it.
+  The two `conda-env*.yaml` files define the environment and are sent; the environments,
+  the job logs and what a build or a test run generates stay as the copy has them.
 
-  The job is one node for at most 30 minutes; its output is the newest file in the copy's
+  The job is one node for at most 30 minutes (about 9 when first run, 2026-11-28: 418
+  passed, with the `site` tests among them); its output is the newest file in the copy's
   `logs/`. If `ssh derecho` wants an interactive login, try `ssh casper ssh derecho`; if
   neither works, do not wait: the job becomes an *ops* finding and the report says it did not
   run. This is the only job the review submits unasked.
