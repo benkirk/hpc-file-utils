@@ -55,10 +55,9 @@ def test_outside_campaign(capsys, env, tmp_path):
     assert rc == 1 and "file or directory name expected" in err
 
 
-@pytest.mark.parametrize("mode", ["migrate", "recall"])
-def test_not_yet_implemented(capsys, env, mode):
-    rc, _, err = run(capsys, mode, str(env[0]))
-    assert rc == 2 and f"use glade_hsm {mode}" in err
+def test_migrate_not_yet_implemented(capsys, env):
+    rc, _, err = run(capsys, "migrate", str(env[0]))
+    assert rc == 2 and "use glade_hsm migrate" in err
 
 
 @pytest.fixture

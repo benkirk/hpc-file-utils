@@ -1,13 +1,14 @@
 """glade_hsm2: the Python glade_hsm (console script, see [project.scripts]).
 
-Phase 1 implements the read-only subcommands, status and inspect; migrate and recall still
-point at the bash glade_hsm. See hpc_file_utils/hsm/README.md.
+Implemented: status, inspect (read-only) and recall; migrate still points at the bash
+glade_hsm. See hpc_file_utils/hsm/README.md.
 """
 
 import argparse
 import json
 import sys
 
+from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
 from hpc_file_utils.hsm.gpfs import load_gpfs
 from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
@@ -61,7 +62,9 @@ Usage: {PROG} recall <dirname(s)> <filename(s)>
    for 7 days, after which they will be re-migrated at the next scheduled interval.
    To permanently extract a file/directory from HSM, manually mv outside of "/COLD_STORAGE/".
 
-  (Not yet implemented in {PROG}: use glade_hsm recall.)
+  Each directory is its own request; the file arguments together make one. Only offline
+  files are requested, and only after you answer y or Y (-f/--force: without asking).
+  Recalls normally start within about 30 minutes; follow them with {PROG} status.
 """,
     "status": f"""\
 Usage: {PROG} status <dirname(s)> <filename(s)>
@@ -140,7 +143,7 @@ def main(argv=None):
         print(USAGE)
         return 0
 
-    if args.mode in ("migrate", "recall"):
+    if args.mode == "migrate":
         print(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}",
               file=sys.stderr)
         return 2
@@ -164,7 +167,16 @@ def main(argv=None):
 
     ctx = st.Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
                      verbose=args.verbose, json=args.json, readable=args.readable)
-    rc = st.do_status(ctx, targets) if args.mode == "status" else st.do_inspect(ctx, targets)
+    try:
+        if args.mode == "recall":
+            rc = rc_.do_recall(ctx, targets, force=args.force)
+        elif args.mode == "status":
+            rc = st.do_status(ctx, targets)
+        else:
+            rc = st.do_inspect(ctx, targets)
+    except KeyboardInterrupt:
+        print(f"\n{PROG} {args.mode}: interrupted", file=sys.stderr)
+        return 130
     if args.json:
         json.dump({"tool": PROG, "mode": args.mode, "log_dir": ld,
                    "gpfs": ctx.gpfs is not None, "threads": args.threads,

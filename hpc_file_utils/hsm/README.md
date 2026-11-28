@@ -2,19 +2,22 @@
 
 `glade_hsm2` is the Python rewrite of [`tools/glade_hsm/glade_hsm`](../../tools/glade_hsm/glade_hsm),
 the front end to Campaign Storage's tape tier (HSM). It runs beside the bash tool and shares
-its request directory and file formats, so the HSM service cannot tell the two apart. The bash
+its request directory, file names and formats: its requests are processed exactly like
+bash's, and each tool's `status` finds the other's requests. The bash
 tool stays the default until it is switched over. The plan and the compatibility contract are
 in [docs/HANDOFF-glade-hsm2.md](../../docs/HANDOFF-glade-hsm2.md). How the service consumes
 requests is in [tools/glade_hsm/NOTES.md](../../tools/glade_hsm/NOTES.md).
 
-**Status:** Phase 1 has the read-only subcommands, `status` and `inspect`. `migrate` and
-`recall` print a pointer to the bash tool and exit 2.
+**Status:** `status`, `inspect` (read-only, Phase 1) and `recall` (Phase 2). `migrate`
+prints a pointer to the bash tool and exits 2.
 
 ## Usage
 
 ```
 glade_hsm2 status  <dir(s)> <file(s)>    where data under COLD_STORAGE stands, and its requests
 glade_hsm2 inspect <dir(s)>              how much of a tree the HSM would move to tape
+glade_hsm2 recall  <dir(s)> <file(s)>    ask for offline files to be brought back from tape
+  -f, --force   recall: do not ask for confirmation
   --threads N   scanner threads (default 16)
   --readable    count only files you can read, as bash glade_hsm does (find -readable); slower
   -v            more detail: each request's log, scan statistics, the service's full status
@@ -70,6 +73,50 @@ queued or in-progress recall of the file is noted below that line.
 `inspect` works on any directory. It prints the totals and "HSM Suitability": the files the
 migration would move if the tree were under `COLD_STORAGE`, by the rule above.
 
+## recall
+
+`recall` asks the HSM service to bring offline (migrated) files back from tape. As with the
+bash tool:
+
+- **Each directory is one request** for every offline file under it, after one
+  confirmation. The file arguments together make one more request, for the offline files
+  among them.
+- Only paths under a `COLD_STORAGE*` directory count. Others are skipped, with a note.
+- The question is read from `GLADE_HSM_TTY` (default `/dev/tty`): only `y` or `Y` goes
+  ahead, and `-f`/`--force` skips it.
+- Nothing is written when you decline or when nothing is offline.
+
+```
+'/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1' recall:
+  Total Files: 4,031 [3,900 Offline]
+  Total Data:  1.20 TiB On Disk [51.60 TiB True Size, Accounting for Compression & HSM]
+  Recall Volume: 51.30 TiB
+Recall 3,900 offline files (51.30 TiB) under '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1'? (y/n) y
+  Requested: /glade/u/CS_HSM/requests/recall-<user>-1f0c2e9a7b3d4c55-2026-11-28@10:02:11.log
+    2026-11-28@10:02:11: <user> initiated '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1' recall request
+    2026-11-28@10:02:11: requested file list: '/glade/u/CS_HSM/requests/recall-<user>-1f0c2e9a7b3d4c55-2026-11-28@10:02:11.filelist'
+    2026-11-28@10:02:11: glade_hsm2: 3,900 offline files, 51.30 TiB
+
+Recalls normally start within about 30 minutes of a request; follow them with: glade_hsm2 status <path>
+```
+
+**What a request is** (the contract with the service, in
+[docs/HANDOFF-glade-hsm2.md](../../docs/HANDOFF-glade-hsm2.md)):
+- In the request directory: `recall-<user>-<label>-<timestamp>.log` (mode 644) and a
+  `.filelist` with the same stem (mode 600), one path per line.
+- The label of a directory request is the first 16 hex digits of sha256(realpath + "\n"),
+  bash's own label, which bash `status` searches for. A file request is labelled by the
+  hash of its sorted list.
+- The list is built while scanning under a dot-name (`.recall-XXXXXXXX`), which the service
+  ignores, and removed again if you decline, it fails or you interrupt it.
+- On `y` the `.log` is written first, then the list is renamed to `.filelist`. The service
+  picks up only `*.filelist`, appends its status lines to the matching `.log`, and then
+  moves both to `completed/`, which needs the `.log` to exist.
+
+**Which files.** Every regular file under the directory counts, readable or not, as in bash
+(`find -type f`); `--readable` is ignored. The root service does the recall. Premigrated
+files (already back on disk) are not requested.
+
 ## Environment
 
 | variable | default | meaning |
@@ -98,7 +145,11 @@ migration would move if the tree were under `COLD_STORAGE`, by the rule above.
 - **One metadata call per file.** By default nothing else is asked about a file.
   `--readable` adds the `access()` that bash's `find -readable` makes, a second round trip
   (~25% slower), except for files you own: under POSIX ACLs their owner mode bits decide.
-- **Reads only.** Phase 1 writes nothing.
+- **Bounded memory.** When one huge directory is listed faster than the other threads stat
+  its files, the lister classifies its own batch once 4 batches per thread are waiting. On
+  a synthetic 1M-file flat directory (0.5 ms per stat, 16 threads) at most 16k paths
+  waited, against 996k before, and peak RSS went from 178 to 20 MiB with the same wall time.
+- **Writes only for `recall`**, and only in the request directory.
 
 ## Differences from bash glade_hsm
 
@@ -127,6 +178,34 @@ differences in what people see:
    tape). bash counts only readable ones (`find -readable`); `--readable` restores that.
 10. **New options**: `--threads`, `--readable`, `-v`, `--json`.
 
+`recall` (Phase 2). Requests are processed exactly like bash's: the service recalls the same
+files, and bash `status` finds the requests. Differences:
+
+11. **The prompt says what it will request**: the number of offline files, their size and
+    the directory. It goes to stderr; bash printed a bare question on stdout.
+12. **Unlistable subdirectories don't abort the recall.** bash's `find` fails under
+    `set -e`, so bash exits 1 without a request and leaves its `.recall-XXXXXX` temp file
+    in the request directory. glade_hsm2 warns, marks the prompt "incomplete", requests the
+    files it could see and notes the gap in the request's `.log`.
+13. **Extra `.log` lines**: `glade_hsm2: N offline files, <size>`, plus any warnings. The
+    service only appends to the log, and bash `status` prints it whole.
+14. **File-request labels** hash the ascending-sorted list. bash hashes `sort -ru` output in
+    the user's locale, so the same files get a different label; only bash's directory
+    labels are searched for.
+15. **List order** is the scanner's: threads, not `find`'s order. The service merges the
+    lists and sorts them by tape itself.
+16. **Paths containing a newline** are left out with a warning: a one-path-per-line list
+    cannot hold them. bash writes them and splits them into two bogus lines.
+17. **Exit status 1** for an unreadable directory argument, for no terminal to ask on
+    (without `-f`), or for a failed write, and nothing is left behind. bash exits 0 after
+    "cannot cd". Without a terminal it dies on `reply: unbound variable` and leaves its
+    `.recall-XXXXXX` temp file in the request directory.
+18. **Directories are processed in argument order**; bash uses reverse-sorted order. The
+    file request comes first, as in bash. Paths not under `COLD_STORAGE*` are reported.
+19. **The modes are fixed** at 644 (log) and 600 (list), whatever the umask or a default
+    ACL on the request directory would give; bash's log follows the umask.
+20. **The user name** comes from the password database; bash uses `$USER`.
+
 ## Tests
 
 - `pytest hpc_file_utils/hsm/tests` runs the unit tests anywhere: no GPFS, no `/glade`.
@@ -135,5 +214,18 @@ differences in what people see:
   are compared to the 2 decimals bash prints, and exactly on a sub-KiB subtree, where bash
   prints bytes. It skips where GNU find is missing
   (macOS).
+- `glade_hsm2_recall_test.sh` (the twin of `tools/glade_hsm/tests/glade_hsm_recall_test.sh`)
+  makes the same recalls with both tools into separate scratch `log_dir`s. It checks:
+  - the same paths as the service reads them (sorted, with its `/glade/campaign/` →
+    `/gpfs/csfs1/` rewrite);
+  - the same directory label;
+  - the file modes;
+  - that declining or having nothing offline writes nothing;
+  - that `-f` needs no terminal;
+  - that each tool's `status` finds the other's request, also after a simulated completion
+    and move to `completed/`. The bash `status` part needs GNU find.
+- `test_gpfs_site.py` (`pytest -m site`, GLADE only, read-only) compares the real
+  `gpfs_stat_x` with `lstat` field by field on campaign files. It pins the struct layout,
+  and it found that `ia_mode` can carry a GPFS bit above the POSIX mode (masked off now).
 - `dev/stage_hsm2_testdata.sh <root>` built the long-lived test area on campaign storage
   (2026-11-28). Its `MANIFEST` lists each file's expected fate.

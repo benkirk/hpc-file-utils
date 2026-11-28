@@ -8,7 +8,7 @@ and Casper).
 | **[`hpc_file_utils/walk/`](hpc_file_utils/walk/README.md)** | The walk tools: five MPI programs (mpi4py) built on one load-balanced parallel directory walk. `walkstat` summarizes usage, `walktar` archives a tree into many tars, `walksync` copies what is new or changed with batched `rsync`, `walkfind` lists what matches, like `find`, and `walkrm` removes trees, with guard rails. |
 | **[`sync/`](sync/README.md)** | A PBS job framework that copies directory pairs: a `walkfind` preflight, a bulk copy by `dsync` or `walksync`, `msrsync`, then a serial `rsync --delete`, with done stamps, verification, HSM `COLD_STORAGE` handling and root hand-off scripts. |
 | **`scans/`** | PBS drivers that run `walkstat` over campaign storage and publish `<dir>/.usage/summary.txt` and `.usage/users/`. |
-| **[`hpc_file_utils/hsm/`](hpc_file_utils/hsm/README.md)** | `glade_hsm2`, the Python rewrite of `glade_hsm` (in progress; `status` and `inspect` so far). |
+| **[`hpc_file_utils/hsm/`](hpc_file_utils/hsm/README.md)** | `glade_hsm2`, the Python rewrite of `glade_hsm` (in progress; `status`, `inspect` and `recall` so far). |
 | **`tools/glade_hsm/`, `tools/glade_purge/`** | GLADE HSM and purge helper tools (bash). |
 | **[`deploy/`](deploy/README.md)** | The shared install on GLADE: one checkout per commit, an environment per host. |
 | **[`docs/`](docs/README.md)** | Performance reference, design notes, the changelog, and history. Start at the map. |

@@ -100,18 +100,26 @@ class Totals:
 
 
 BATCH = 256          # files per work unit handed to other threads
+WAITING_PER_THREAD = 4   # file batches allowed to wait per thread before the lister keeps its own
 DIR, FILES = "dir", "files"
 
 
 class _Queue:
     """Work still to do: batches of files to classify, served first so they never pile up
     in memory, then directories to list (depth first), plus how many items are queued or
-    in hand (pending)."""
+    in hand (pending).
 
-    def __init__(self, roots):
+    At most max_waiting file batches wait at once: put_files() refuses more, and the
+    lister then classifies that batch itself. Without the bound one flat directory of a
+    million files, listed at ~15 us per file and stat'ed at ~0.5 ms, queued nearly all of
+    its paths (~209 MiB) before the other threads caught up.
+    """
+
+    def __init__(self, roots, max_waiting=None):
         self.files = collections.deque()
         self.dirs = collections.deque(roots)
         self.pending = len(self.dirs)
+        self.max_waiting = max_waiting
         self.max_batches = 0           # high-water mark of queued file batches
         self.cond = threading.Condition()
 
@@ -127,12 +135,16 @@ class _Queue:
             return None
 
     def put_files(self, batch):
-        """A batch of files found while listing a directory taken by get()."""
+        """Queue a batch of files found while listing a directory taken by get(); False
+        (not queued: the caller classifies it) when max_waiting batches already wait."""
         with self.cond:
+            if self.max_waiting is not None and len(self.files) >= self.max_waiting:
+                return False
             self.files.append(batch)
             self.max_batches = max(self.max_batches, len(self.files))
             self.pending += 1
             self.cond.notify()
+            return True
 
     def done(self, subdirs=()):
         """The item taken by get() is finished; subdirs are still to list."""
@@ -143,12 +155,16 @@ class _Queue:
                 self.cond.notify_all()
 
 
-def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
+def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offline_sink=None):
     """Take directories and file batches until none are left.
 
     A directory is listed by one thread; its subdirectories go back on the queue, and its
     files are handed out in batches of BATCH so that the files of one huge directory are
     stat'ed by every thread (the stat, ~0.5 ms cold, is the cost; the listing is ~15 us).
+    When enough batches already wait, the lister classifies its batch itself (_Queue).
+
+    offline_sink, if given, is called with each batch's offline (migrated) paths, from
+    this thread: it must be thread-safe.
 
     An unexpected exception (not an OSError about one file or directory) is recorded in
     failures and the worker carries on, so the walk still terminates; scan() then raises
@@ -158,6 +174,7 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
     myuid = os.getuid()
 
     def classify_files(paths):
+        offline = [] if offline_sink is not None else None
         for p in paths:
             try:
                 info = classify(p, gpfs)
@@ -175,8 +192,13 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
                     totals.unreadable_files += 1
                     continue
             totals.add(info)
-            if collect_offline and info.state == MIGRATED:
-                totals.offline_paths.append(p)
+            if info.state == MIGRATED:
+                if collect_offline:
+                    totals.offline_paths.append(p)
+                if offline is not None:
+                    offline.append(p)
+        if offline:
+            offline_sink(offline)
 
     def list_dir(d, subdirs):
         batch = []
@@ -195,7 +217,8 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
                         continue
                     batch.append(e.path)
                     if len(batch) >= BATCH:
-                        queue.put_files(batch)
+                        if not queue.put_files(batch):
+                            classify_files(batch)     # enough wait already: do it here
                         batch = []
         except OSError as exc:
             totals.unreadable_dirs += 1
@@ -221,23 +244,29 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures):
 
 
 def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False,
-         progress=None, progress_interval=10.0):
+         progress=None, progress_interval=10.0, offline_sink=None):
     """Totals for the tree under root (a directory).
+
+    collect_offline keeps the offline (migrated) paths in Totals.offline_paths;
+    offline_sink, a thread-safe callable, is instead handed them a batch at a time as
+    they are found (recall streams them into its request list this way).
 
     progress, if given, is called with the running Totals-in-progress (files, offline,
     ondisk_bytes, elapsed seconds) every progress_interval seconds from a helper thread.
     """
     t0 = time.monotonic()
-    queue = _Queue([root])
+    nthreads = max(1, threads)
+    queue = _Queue([root], max_waiting=WAITING_PER_THREAD * nthreads)
     parts = []
-    for _ in range(max(1, threads)):
+    for _ in range(nthreads):
         t = Totals()
         if collect_offline:
             t.offline_paths = []
         parts.append(t)
     failures = []
     workers = [threading.Thread(target=_worker, daemon=True,
-                                args=(queue, p, gpfs, readable_only, collect_offline, failures))
+                                args=(queue, p, gpfs, readable_only, collect_offline, failures,
+                                      offline_sink))
                for p in parts]
     for w in workers:
         w.start()
