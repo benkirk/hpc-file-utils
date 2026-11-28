@@ -134,13 +134,30 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
 ## 6. Do the picked work
 
 - One branch and one PR against `main`, a commit per finding, each passing `make test` and,
-  for shell, `make shellcheck`. Explicit paths staged; commit and push as the user directs.
+  for shell, `make shellcheck`; or, when the user asks, a PR per finding, opened one at a time
+  and each reviewed (`pr-review`) before the next, so each review reads the last on `main`.
+  The ledger entry goes in the last. Explicit paths staged; commit and push as the user
+  directs.
   The worktree needs its own environment (`source etc/config_env.sh` there): a borrowed one
   tests the other checkout's code.
 - **If output could move**, capture it before and after and compare. For `walkstat` the
   goldens are the capture: a refactor leaves `HFU_UPDATE_GOLDEN=1` with no diff. For the
   other walk tools, run the tool from `main` and from the branch on one small tree and `diff`
-  stdout and the per-rank files. For `glade_hsm2`, the parity test is the capture.
+  stdout and the per-rank files. For `glade_hsm2`, the parity test is the capture, plus
+  `status`, `inspect` and `recall -f` (text and `--json`) from `main` and from the branch on
+  one tmp tree (`GLADE_HSM_NO_GPFS=1`, `log_dir` and `GLADE_HSM_ROOTS` under it).
+  - Run `main`'s side with another checkout's own environment (the standing review
+    worktree's `conda-env-local/bin/python`): the editable install wins over `PYTHONPATH`,
+    so `PYTHONPATH=<main checkout>` quietly runs the branch twice.
+  - Give a command several targets of mixed kinds (a COLD_STORAGE dir, a warm dir, another
+    COLD_STORAGE dir; files and dirs) as well as one each: the order of the notes is output
+    too. Sweep 1 captured one warm target per command and missed a reorder the #43 review
+    found.
+- **The glade_hsm2 shell tests** (`hpc_file_utils/hsm/tests/glade_hsm2_*_test.sh`) need GNU
+  `find` for their bash-side checks, so on macOS the parity test skips. On Derecho a login
+  node runs them from a plain copy of the branch in its own scratch directory (never
+  `hfu-review` or `hfu-test`), with no environment build: the hsm package needs only the
+  standard library, so `PYTHONPATH=<copy> HFU_PYTHON=python3 bash <test>` will do.
 - **A change under `hpc_file_utils/walk/`** gets `make test-pbs` on Derecho before the PR, as
   the `pr-review` skill's step 1 runs it; a change to the Manager also gets the race test.
 - **A lift that reaches a hot loop** (`entries()`, `process_batch()`, `count()`) adds a call
