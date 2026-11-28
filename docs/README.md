@@ -33,6 +33,15 @@ Each tool's `--help` lists its options with their defaults.
 | [walk-changelog.md](walk-changelog.md) | Every change to the walk tools, sprint by sprint, with the measurements each was judged by |
 | [walk-tail-4F.md](walk-tail-4F.md) | The investigation of walksync's late-walk tail on the 4F copy, its fixes, and the slow verification sample |
 | [phase3.5-results.md](phase3.5-results.md) | Measurements of the load balancing at up to 384 ranks; also the description of the production scan configuration |
+| [UNPLANNED_CITY_LEDGER.md](UNPLANNED_CITY_LEDGER.md) | Each retrospective sweep for duplication and drift: what it read, what landed, what was dropped, what is open |
+
+## Working in the repository with Claude
+
+| document | read it for |
+|---|---|
+| [../CLAUDE.md](../CLAUDE.md) | The working rules for agent sessions: tests, git, each area's contracts, Derecho and Casper |
+| [../.claude/skills/pr-review/SKILL.md](../.claude/skills/pr-review/SKILL.md) | Reviewing a pull request with Claude: what is traced, how findings are reported and landed |
+| [../.claude/skills/unplanned-city-sweep/SKILL.md](../.claude/skills/unplanned-city-sweep/SKILL.md) | Sweeping a run of merged pull requests for duplication and drift |
 
 ## History (not maintained)
 
