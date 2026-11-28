@@ -74,12 +74,19 @@ def totals(bash_txt, hsm2_json, suitability="equal"):
 
 
 def files(bash_txt, hsm2_json):
+    # a file either tool could not examine compares as "error", whatever the message: bash's
+    # scanner prints "Error processing file '<path>': <exc>", glade_hsm2 writes a file record
+    # with an "error" and no "state"
     pat = re.compile(r"^(/.*): \[[^,\]]+, (on disk|migrated|premigrated)\]$")
-    bash = {m.group(1): m.group(2) for ln in open(bash_txt).read().splitlines()
-            if (m := pat.match(ln))}
+    err = re.compile(r"^Error processing file '(/.*)': ")
+    bash = {}
+    for ln in open(bash_txt).read().splitlines():
+        if (m := pat.match(ln)):
+            bash[m.group(1)] = m.group(2)
+        elif (m := err.match(ln)):
+            bash[m.group(1)] = "error"
     doc = json.load(open(hsm2_json))
-    # a file glade_hsm2 could not classify has an "error" and no "state": compare it as one
-    hsm2 = {r["path"]: r.get("state", f"error: {r.get('error')}")
+    hsm2 = {r["path"]: r.get("state", "error")
             for r in doc["results"] if r.get("type") == "file"}
     if bash == hsm2:
         counts = collections.Counter(bash.values())
