@@ -9,7 +9,7 @@ import pytest
 from hpc_file_utils.hsm import cli
 from hpc_file_utils.hsm import requests as rq
 from hpc_file_utils.hsm.gpfs import WINATTR_OFFLINE, WINATTR_PREMIGRATED
-from hpc_file_utils.hsm.tests.helpers import MiB, FakeGpfs, real, sparse
+from hpc_file_utils.hsm.tests.helpers import MiB, FakeGpfs, bash_finds, real, sparse
 
 ODD = ["with space.dat", "glob[1]*?.dat", "ütf8-名前.dat", "-dash.dat"]
 
@@ -187,7 +187,7 @@ def test_status_reports_the_new_request(capsys, cold, answer):
     assert rc == 0
     assert "(this path): queued for" in out
     assert f"0 of {len(offline)} requested files under this path are back on disk" in out
-    assert rq.bash_finds(str(logs), str(run1))
+    assert bash_finds(str(logs), str(run1))
 
 
 def test_recall_json(capsys, cold, answer):

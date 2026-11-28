@@ -1,7 +1,7 @@
 """glade_hsm2 recall: ask the HSM service to bring offline files back from tape.
 
 A request is a recall-<user>-<label>-<ts>.log plus a .filelist of the offline files in the
-request directory (log_dir); see requests.py and docs/HANDOFF-glade-hsm2.md for the
+request directory (log_dir); see requests.py, submit.py and docs/HANDOFF-glade-hsm2.md for the
 contract. As in bash glade_hsm:
   - file arguments become one request of the offline files among them, labelled by the
     list's hash, with one confirmation;
@@ -16,8 +16,9 @@ from hpc_file_utils.hsm import PROG, report
 from hpc_file_utils.hsm.classify import MIGRATED, classify
 from hpc_file_utils.hsm.confirm import ConfirmError, confirm
 from hpc_file_utils.hsm.context import cold_storage_targets, note
-from hpc_file_utils.hsm.requests import RecallList, files_label, label, submit_recall
+from hpc_file_utils.hsm.requests import files_label, label
 from hpc_file_utils.hsm.scan import Totals
+from hpc_file_utils.hsm.submit import RecallList, submit_recall
 
 
 class _Stop(Exception):

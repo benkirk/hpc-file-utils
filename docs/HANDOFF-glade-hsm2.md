@@ -168,7 +168,9 @@ hpc_file_utils/hsm/
   scan.py       threaded walk+stat: a shared directory queue; each worker lists a dir, queues
                 its subdirs, classifies its files; returns per-file records + totals
   classify.py   state on disk|migrated|premigrated (+immutable, compressed); heuristic fallback
-  requests.py   labels, timestamps, log/filelist writers (temp file in log_dir + os.replace)
+  requests.py   the request contract (names, log lines, labels, timestamps); reads requests
+  submit.py     writes a recall request (temp list in log_dir, .log, then os.replace); a
+                migrate log writer (Phase 4) joins it
   confirm.py    GLADE_HSM_TTY prompt
   settings.py   every environment setting (SETTINGS = the README's table), read when used;
                 a new one (GLADE_HSM_LOCAL_IMMUTABLE) goes here and in the README
