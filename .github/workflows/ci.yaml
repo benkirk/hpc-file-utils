@@ -98,4 +98,4 @@ jobs:
         run: pip install -e ".[dev]"
 
       - name: Run Unit Tests
-        run: python -m pytest -rxXs -m "not mpi and not site" hpc_file_utils/walk/tests
+        run: python -m pytest -rxXs -m "not mpi and not site" hpc_file_utils/walk/tests hpc_file_utils/hsm/tests
