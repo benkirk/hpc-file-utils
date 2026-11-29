@@ -481,9 +481,9 @@ update_known_purgedirs()
 
 #----------------------------------------------------------------------------
 # remove an individual directory; returns 1 if any of it is left.
-#  no step may end the run: a file that cannot be removed, a missing 'lfs', or
-#  parallel rmdir batches racing each other leave work for 'rm -rf' to finish,
-#  and the caller goes on to the next directory.
+#  no step may end the run: a file that cannot be removed or a missing 'lfs'
+#  leaves work for 'rm -rf' to finish, and the caller goes on to the next
+#  directory.
 #----------------------------------------------------------------------------
 purge_subdir()
 {
@@ -517,13 +517,19 @@ purge_subdir()
     "${find_cmd[@]}" "${my_subdir}" ! -type d -print0 2>/dev/null \
         | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rm -f || true
 
-    # remove empty directories
+    # remove the now empty directories, deepest first, one rmdir at a time.
+    # Not in parallel: a parent can only go after its children, and parallel
+    # batches of the -depth list break that order once a tree has more than
+    # ${maxargs} directories. On GPFS and Lustre one worker was as fast as six
+    # (24,100 directories, five and two repeats), and six left 3-20 parents
+    # behind every time.
     find "${my_subdir}" -depth -type d -print0 2>/dev/null \
-        | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir 2>/dev/null || true
+        | xargs --max-args=${maxargs} -r -0 /bin/rmdir 2>/dev/null || true
 
-    # rm -rf last resort, if it still exists
+    # anything still there (a file the first pass could not remove, something
+    # added meanwhile): one more try with rm -rf
     if [[ -d "${my_subdir}" ]]; then
-        verbose_echo "falling back to rm -rf ${my_subdir}"
+        verbose_echo "    --> some of ${my_subdir} is left, removing it with rm -rf"
         /bin/rm -rf -- "${my_subdir}" || true
     fi
 
