@@ -55,7 +55,8 @@ Seen by sweep 1 outside its window:
   and `test_batches.py::test_walkstat_stats_a_big_directory_on_every_rank` each failed one
   attempt of #43 (2026-11-28) and passed on a rerun. The second and
   `test_walkfind.py::test_walkfind_on_a_wide_directory_shares_its_batches` also failed a local
-  `make test` on a loaded laptop (load average 42) and passed alone, three times of three.
+  `make test` on a loaded laptop (load average 42) and passed alone, three times of three. The
+  known cause is in `docs/walk-changelog.md` (Open), which now names all three.
 
 ## Entries
 
