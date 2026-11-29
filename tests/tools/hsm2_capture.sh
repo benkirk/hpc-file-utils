@@ -23,7 +23,10 @@
 # and durations are normalised, so two captures of unchanged output diff clean. Everything
 # happens in a fresh mktemp tree: GLADE_HSM_NO_GPFS (the size heuristic), its own log_dir,
 # and a GLADE_HSM_MMCHATTR that does not exist (never the real one; recall then leaves every
-# resident file to the service, the same on every host).
+# resident file to the service, the same on every host). The last cases run recall with the
+# repository's fake mmchattr instead (hpc_file_utils/hsm/tests/fake_mmchattr.sh, beside this
+# script, so a capture of an older tree runs the same one), for the route where resident
+# files are made writable.
 # HFU_PYTHON names the Python (default python3).
 
 set -uo pipefail
@@ -31,6 +34,7 @@ set -uo pipefail
 tree="$(cd "${1}" && pwd -P)" || exit 2
 out="${2}"
 py="${HFU_PYTHON:-python3}"
+fake_mmchattr="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)/hpc_file_utils/hsm/tests/fake_mmchattr.sh"
 [[ -d ${tree}/hpc_file_utils/hsm ]] || { echo "${tree}: no hpc_file_utils/hsm" >&2; exit 2; }
 mkdir -p "${out}" && out="$(cd "${out}" && pwd -P)"
 
@@ -112,6 +116,9 @@ cw recall-files recall -f "${run1}/offline-1.dat" "${run1}/small.txt"
 c status-after-recalls status "${run1}"
 c status-after-recalls-json status --json "${run1}"
 chmod -R u+rwX "${base}"
+# with the fake mmchattr: everything made writable (no request), then a request for the rest
+GLADE_HSM_MMCHATTR="${fake_mmchattr}" c recall-fake-all-writable recall -f "${run3}"
+GLADE_HSM_MMCHATTR="${fake_mmchattr}" cw recall-fake-writable-and-offline recall -f "${run1}"
 
 # the tree's path, the user, timestamps, labels and durations vary between runs
 me="$(id -un)"
