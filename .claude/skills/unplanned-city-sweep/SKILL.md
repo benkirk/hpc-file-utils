@@ -53,8 +53,8 @@ tests/tools/sweep_inventory.py --json                          # everything, for
 ```
 
 Every detector is a lead, not a verdict: read the code before reporting anything it lists.
-It reads tracked files only. At the end of the sweep, `--ledger-row <sweep>` prints the row
-for the ledger's metrics table.
+It reads tracked files only. At the end of the sweep, `--ledger-row <sweep> --at '#N'` prints
+the row for the ledger's metrics table, #N being the pull request that carries it.
 
 ## 4. Heuristic passes
 
@@ -178,7 +178,9 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
 ## 7. Close out
 
 - Add a ledger entry: mode, range or area, end commit, done (with the PR), tried and dropped
-  (with numbers), open items, and a metrics row from a whole-tree inventory run. Only a
+  (with numbers), open items, and a metrics row from a whole-tree inventory run, stamped
+  `--at '#N'` with the pull request that carries it: `main` takes squash merges, so a branch
+  commit's hash names nothing once it merges (sweep 1's first stamp did). Only a
   window read moves the end commit; an area entry keeps it and adds the commit it read `at`.
 - Move the unpicked findings onto the entry's open list or the untriaged list.
 - **Growth rule:** when a sweep meets a new class of problem, add the heuristic here, or a

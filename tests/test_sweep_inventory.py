@@ -367,8 +367,13 @@ def test_ledger_row_has_a_cell_per_detector_with_both_numbers_named(monkeypatch,
     monkeypatch.chdir(REPO)
     assert inv.main(["--ledger-row", "1"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == head
+    assert inv.main(["--ledger-row", "1", "--at", "#45"]) == 0
+    row = capsys.readouterr().out.splitlines()[2]
+    assert row.startswith("| 1 | ") and row.split(" | ")[2] == "#45"        # sweep, date, at
     with pytest.raises(SystemExit):
         inv.main(["--ledger-row", "1", "--area", "py"])
+    with pytest.raises(SystemExit):
+        inv.main(["--at", "#45"])
 
 
 def test_without_git_the_tree_is_walked_and_the_handoffs_are_skipped(monkeypatch, capsys):

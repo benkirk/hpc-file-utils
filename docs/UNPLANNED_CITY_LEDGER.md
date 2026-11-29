@@ -15,8 +15,10 @@ The first window therefore starts at **end commit `cf5b987`** (#30).
 
 ## Metrics
 
-One row per sweep, printed by `tests/tools/sweep_inventory.py --ledger-row <sweep>` on the
-sweep's branch once its picks have landed: a whole-tree run, `at` the commit it read. Each
+One row per sweep, printed by `tests/tools/sweep_inventory.py --ledger-row <sweep> --at '#N'`
+on the branch of the pull request that carries it, #N, once the sweep's other picks have
+landed: a whole-tree run, `at` the tree it read, which on `main` is #N's squash commit (a
+branch commit does not survive the squash). A row read on `main` itself names the commit. Each
 heading names its detector and the two numbers of a cell, `first (second)`. A count that rises
 between rows is the first thing the next sweep reads; a detector added later starts a new table.
 Row 0 is the tree as the tools first read it, before any sweep: `main` at that commit (#38
@@ -25,7 +27,7 @@ merged) with the pull request that added this ledger.
 | sweep | date | at | private-imports: helpers (by design) | dup-functions: groups (by design) | py-dup-names: names (by design) | dup-constants: names (by design) | helper-bypass: sites (by design) | test-helpers: names (definitions) | shell-dup: runs (repeated lines) | shell-funcs: names (drifted) | twin-facts: drifted (homes not found) | tool-lists: lists (with a gap) | env-vars: names (by design) | handoffs-stale: hand-offs (to retire) | docs-map: files (by design) |
 |:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|
 | 0 | 2026-11-28 | 61eefb8 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 2 (2) | 13 (28) | 4 (53) | 9 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
-| 1 | 2026-11-28 | f600c09 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 4 (4) | 14 (30) | 4 (53) | 11 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
+| 1 | 2026-11-28 | 2acf48f | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 4 (4) | 14 (30) | 4 (53) | 11 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
 
 ## Untriaged
 
