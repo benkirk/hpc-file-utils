@@ -146,9 +146,13 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
   stdout and the per-rank files. For `glade_hsm2`, the parity test is the capture, plus
   `status`, `inspect` and `recall -f` (text and `--json`) from `main` and from the branch on
   one tmp tree (`GLADE_HSM_NO_GPFS=1`, `log_dir` and `GLADE_HSM_ROOTS` under it).
-  - Run `main`'s side with another checkout's own environment (the standing review
-    worktree's `conda-env-local/bin/python`): the editable install wins over `PYTHONPATH`,
-    so `PYTHONPATH=<main checkout>` quietly runs the branch twice.
+  - Run each side from its own tree, not an environment: the editable install wins over
+    `PYTHONPATH` (so `PYTHONPATH=<main checkout>` quietly runs the branch twice), and another
+    checkout's environment imports whatever commit that checkout sits at. `git archive
+    origin/main hpc_file_utils | tar -x -C <tmp>`, then from inside each tree
+    `python -S -m hpc_file_utils.hsm ...` (no site: no editable install; the current
+    directory first on the path). Print each side's `hpc_file_utils.hsm.cli.__file__` before
+    trusting the diff.
   - Give a command several targets of mixed kinds (a COLD_STORAGE dir, a warm dir, another
     COLD_STORAGE dir; files and dirs) as well as one each: the order of the notes is output
     too. Sweep 1 captured one warm target per command and missed a reorder the #43 review
