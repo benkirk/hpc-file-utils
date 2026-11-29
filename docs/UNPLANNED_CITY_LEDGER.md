@@ -80,7 +80,8 @@ the PR); tried and dropped (with numbers); open.
   - This entry's PR (F3): request writing in `hsm/submit.py`; `find_requests()` and
     `bash_finds()` into the tests' helpers; `hsm/tests/lib.sh` for the two hsm2 shell tests;
     from the #43 review, `cli.py`'s messages through `note()` (`helper-bypass` row) and
-    `parity_compare.py` matching a file both tools could not examine.
+    `parity_compare.py` matching a file both tools could not examine; from the #44 review,
+    `GPFS_BLOCKSIZE` pinned like the threshold.
 - **Tried and dropped:** reading the heuristic knobs (`GPFS_BLOCKSIZE`,
   `HSM_THRESHOLD_SIZE_CHECK`) per file: +45% on a warm 60k-file local scan (0.177 to 0.255 s,
   1 thread), +16% at 8 threads. `scan()` reads them once per thread instead (within 1–3% of
