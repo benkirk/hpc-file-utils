@@ -76,9 +76,11 @@ READING = (
      "glade_hsm2 and the bash tools: the request directory is the contract; every difference"
      " from bash is listed",
      (HSM + "README.md", "docs/HANDOFF-glade-hsm2.md", BASH_HSM + "NOTES.md")),
-    ((BASH_HSM, "tools/glade_purge/"),
-     "glade_hsm2 and the bash tools: bug fixes only, mirrored to csg-utils",
+    ((BASH_HSM,),
+     "glade_hsm2 and the bash tools: bash glade_hsm takes bug fixes only, mirrored to csg-utils",
      (BASH_HSM + "NOTES.md", "docs/HANDOFF-glade-hsm2.md")),
+    (("tools/glade_purge/",),
+     "glade_hsm2 and the bash tools: glade_purge takes improvements, mirrored to csg-utils", ()),
     (("sync/",),
      "sync/, scans/ and deploy/: the preflight fails closed; delete_dest's three checks",
      ("sync/README.md",)),
