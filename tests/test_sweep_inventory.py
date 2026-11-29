@@ -548,6 +548,21 @@ def test_a_small_change_or_a_merged_pr_gets_no_worktree_advice(capsys, tmp_path)
     assert "worktree" not in out and "mostly new" not in out and "Comments" not in out
 
 
+def test_the_brief_flags_a_stale_checkout_and_an_edit_to_a_skill_or_claude_md(capsys, tmp_path):
+    made = _a_pr(files=[{"path": ".claude/skills/pr-review/SKILL.md", "additions": 3, "deletions": 1},
+                        {"path": "CLAUDE.md", "additions": 1, "deletions": 1},
+                        {"path": "docs/README.md", "additions": 1, "deletions": 0}])
+    made["behind"] = 3
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
+    out = capsys.readouterr().out
+    assert "STALE: this checkout lacks 3 commits of origin/main" in out
+    assert "Instructions: 2 of these paths are a skill or CLAUDE.md" in out
+    brief.report(brief.assemble(_a_pr(), index=tmp_path / "absent.md"))   # neither applies
+    out = capsys.readouterr().out
+    assert "STALE" not in out and "Instructions:" not in out
+    assert brief.commits_behind("no-such-ref") == 0
+
+
 def test_a_failed_check_and_a_rerun_say_how_to_read_them(capsys, tmp_path):
     made = _a_pr()
     made["checks"] = [{"name": "Run Test Suite", "status": "fail", "run": "461604", "job": "14102"},
