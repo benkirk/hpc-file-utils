@@ -205,6 +205,20 @@ left=$(find "${scratch}" -name .PURGE | wc -l)
     && ok "--clean without lfs removes every stash and the empty .PURGE directories" \
     || fail "--clean (rc ${rc}, ${left} .PURGE left): ${out}"
 
+# more directories than one rmdir batch (10,000): the folder pass alone removes
+# them, in order. Parallel batches left parents behind for rm -rf.
+c=$(new_case big)
+mkdir -p "${scratch}/home-big"
+( cd "${c}" && for a in $(seq 1 120); do for b in $(seq 1 100); do
+      printf 't/a%s/b%s\0' "${a}" "${b}"; done; done | xargs -0 mkdir -p )
+HOME="${scratch}/home-big" run "${c}" -q -f "${c}/t"
+HOME="${scratch}/home-big" run "${c}" --clean -f
+if [[ ${rc} -eq 0 && ${out} != *"rm -rf"* && ! -e "${c}/.PURGE" ]]; then
+    ok "a stash of 12,121 directories goes without the rm -rf pass"
+else
+    fail "big stash (rc ${rc}): ${out:0:300}"
+fi
+
 c=$(new_case leftover)
 mkdir -p "${c}/k/ro"; touch "${c}/k/ro/f"
 run "${c}" -q -f "${c}/k"
