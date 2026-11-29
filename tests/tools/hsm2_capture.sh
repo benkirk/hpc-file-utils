@@ -21,7 +21,9 @@
 # unreadable directory (not as root), mixed targets in one command (the order of the notes is
 # output too), text and --json, and the command line's error paths. Paths, timestamps, labels
 # and durations are normalised, so two captures of unchanged output diff clean. Everything
-# happens in a fresh mktemp tree: GLADE_HSM_NO_GPFS (the size heuristic), its own log_dir.
+# happens in a fresh mktemp tree: GLADE_HSM_NO_GPFS (the size heuristic), its own log_dir,
+# and a GLADE_HSM_MMCHATTR that does not exist (never the real one; recall then leaves every
+# resident file to the service, the same on every host).
 # HFU_PYTHON names the Python (default python3).
 
 set -uo pipefail
@@ -51,6 +53,7 @@ if [[ $(id -u) -ne 0 ]]; then chmod 0 "${run1}/locked"; locked=true; fi
 
 export GLADE_HSM_ROOTS="${camp}/" log_dir="${logs}" GLADE_HSM_NO_GPFS=1
 export GLADE_HSM_STATUS_FILE="${base}/no-status" GLADE_HSM_TTY=/dev/null
+export GLADE_HSM_MMCHATTR="${base}/no-mmchattr"
 
 (cd "${tree}" && "${py}" -S -c 'import hpc_file_utils.hsm.cli as c; print(c.__file__)')
 

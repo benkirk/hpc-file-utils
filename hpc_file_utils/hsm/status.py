@@ -14,7 +14,8 @@ def _active_with_list(reqs):
 
 
 def _progress(reqs, root, offline_paths):
-    """{log_path: (back on disk, listed)} for the listed files under root."""
+    """{log_path: (on disk, listed)} for the listed files under root. Lists carry resident
+    immutable files as well as offline ones, so "on disk" is not only "recalled"."""
     offline = set(offline_paths or ())
     prefix = root.rstrip("/") + "/"
     out = {}

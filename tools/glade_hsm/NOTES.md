@@ -36,12 +36,15 @@ service status is in the world-readable `/glade/u/CS_HSM/hsm.status`.
 - **Known gap, accepted for now (2026-11-27):** glade_hsm lists only *offline* files, so
   small (never-migrated) files in a recalled directory stay immutable. That conflicts with
   the help text and the docs. If the directory is then moved out of `COLD_STORAGE`, those
-  files stay immutable for good, because migration only scans `COLD_STORAGE*`. Fixing it on
-  the glade_hsm side is easy: list every regular file under the requested
-  `COLD_STORAGE*` paths.
+  files stay immutable for good, because migration only scans `COLD_STORAGE*`. The bash tool
+  keeps the gap (it takes bug fixes only). **glade_hsm2 closes it** (Phase 3): it makes the
+  resident immutable files the user can write writable itself, with the service's
+  `-E <now> -i no`, and lists the rest with the offline files
+  ([hpc_file_utils/hsm/README.md](../../hpc_file_utils/hsm/README.md), recall).
 - **Files are made immutable** when they are under `COLD_STORAGE*/`, at least 10 minutes old,
   and more than 7 days past their last recall. The recall time is kept in the GPFS
-  expiration time.
+  expiration time. A user's `mmchattr -E` counts too: the 2026-11-29 weekly run left files
+  with a user-set `-E` out of its re-lock lists.
 - **Migration eligibility** (relevant to `inspect`'s "HSM Suitability"):
   - allocated size > 100 MB, meaning on-disk size after compression, not apparent size;
   - allocated size < 19000 GB;

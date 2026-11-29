@@ -22,16 +22,18 @@ LIST_MODE = 0o600     # as the real lists (bash's mktemp): only the owner and th
 
 class RecallList:
     """The list of a recall request, built under a dot-name in log_dir (.recall-XXXXXXXX,
-    mode 600: the service picks up only *.filelist), one path per line.
+    mode 600: the service picks up only *.filelist), one path per line. recall also keeps
+    the files it will make writable itself in one (prefix=".immutable-"), read back with
+    iter_list().
 
-    add() is thread-safe. Paths that contain a newline cannot be written to a
+    add() is thread-safe and returns how many paths it wrote. Paths that contain a newline cannot be written to a
     one-path-per-line list; they are skipped and counted (skipped_newline). Used as a
     context manager the temporary file is removed on leaving unless submit_recall() has
     renamed it into place, so a declined, failed or interrupted request leaves nothing.
     """
 
-    def __init__(self, log_dir):
-        fd, self.path = tempfile.mkstemp(prefix=".recall-", dir=log_dir)
+    def __init__(self, log_dir, prefix=".recall-"):
+        fd, self.path = tempfile.mkstemp(prefix=prefix, dir=log_dir)
         os.fchmod(fd, LIST_MODE)       # whatever a default ACL on log_dir says
         self._f = os.fdopen(fd, "wb")
         self._lock = threading.Lock()
@@ -51,6 +53,7 @@ class RecallList:
             self._f.write(b"".join(data))
             self.count += len(data)
             self.skipped_newline += skipped
+        return len(data)
 
     def close(self):
         """Flush the list to disk (before it is renamed into place)."""
@@ -72,13 +75,19 @@ class RecallList:
                 except FileNotFoundError:
                     pass
 
+    def iter_list(self):
+        """Read the list back, a path at a time (after close())."""
+        self.close()
+        with open(self.path, "rb") as f:
+            for line in f:
+                yield os.fsdecode(line[:-1])
+
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         self.discard()
         return False
-
 
 
 def _create_exclusive(path, data):
