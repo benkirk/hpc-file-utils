@@ -355,5 +355,5 @@ note and add to it at each close-out, so it is folded in once, when the user ask
   tree, no delete, no recall.
 - The review changes nothing in the shared checkout: no checkout, no stash, and the untracked
   `docs/HANDOFF-*.md` there are the user's.
-- The bash `glade_hsm` and `glade_purge` take bug fixes only; a fix there is also an *ops*
-  finding for the csg-utils mirror.
+- The bash `glade_hsm` takes bug fixes only (`glade_purge` takes improvements too); a change to
+  either is also an *ops* finding for the csg-utils mirror.

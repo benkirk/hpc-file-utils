@@ -189,7 +189,7 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
   installed and keep their own helpers; `hpc_file_utils/hsm/` imports nothing from the walk.
   The inventory marks these "by design".
 - Do not modernize the hot loops (`CLAUDE.md`, Walk tools).
-- The bash `glade_hsm` and `glade_purge` take bug fixes only.
+- The bash `glade_hsm` takes bug fixes only; `glade_purge` takes improvements too.
 - `docs/history/` and the dated records are kept as written: retire a document, never
   rewrite one to match the tree.
 - The sweep deletes nothing on GLADE and reads no other group's campaign tree.

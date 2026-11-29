@@ -7,8 +7,8 @@ set -euo pipefail
 
 #----------------------------------------------------------------------------
 # environment
-SCRIPTDIR="$( cd "$( dirname $(realpath "${BASH_SOURCE[0]}") )" >/dev/null 2>&1 && pwd )"
-source ${SCRIPTDIR}/common.sh
+SCRIPTDIR="$( cd "$( dirname "$(realpath "${BASH_SOURCE[0]}")" )" >/dev/null 2>&1 && pwd )"
+source "${SCRIPTDIR}/common.sh"
 MMLSATTR="${MMLSATTR:-/usr/lpp/mmfs/bin/mmlsattr}"
 #----------------------------------------------------------------------------
 
@@ -20,7 +20,6 @@ MMLSATTR="${MMLSATTR:-/usr/lpp/mmfs/bin/mmlsattr}"
 
 purgedir="INVALID"
 
-find_cmd="lfs find"
 PURGELIST_DIRS=()
 PURGELIST_FILES=()
 
@@ -29,7 +28,7 @@ CONFDIR="${HOME}/.glade_purge"
 LOGDIR="${CONFDIR}"
 LOGFILE="${LOGDIR}/log"
 KNOWN_PURGEDIRS="${CONFDIR}/purgedirs.list"
-mkdir -p ${CONFDIR} ${LOGDIR}
+mkdir -p "${CONFDIR}" "${LOGDIR}"
 
 
 
@@ -60,6 +59,8 @@ options
     -v|--verbose   verbose
     -q|--quiet     quiet
     --clean        removes stashed items
+    --where        print the purge directory each directory would be moved
+                   to, and why the search stopped there; changes nothing
 EOF
 }
 
@@ -74,8 +75,9 @@ process_command_line()
     CONFIRM=YES
     VERBOSE=YES
     SPAWN_PURGE=NO
-    unset PURGELIST_DIRS
-    unset PURGELIST_FILES
+    WHERE=NO
+    PURGELIST_DIRS=()
+    PURGELIST_FILES=()
 
     # no args --> help
     [[ 0 -ne ${#} ]] || { usage; exit 0; }
@@ -92,7 +94,7 @@ process_command_line()
                 CONFIRM=NO
                 shift # past argument
                 ;;
-            -p|--propmt)
+            -p|--prompt|--propmt)
                 CONFIRM=YES
                 shift # past argument
                 ;;
@@ -108,6 +110,10 @@ process_command_line()
                 SPAWN_PURGE=YES
                 shift # past argument
                 ;;
+            --where)
+                WHERE=YES
+                shift # past argument
+                ;;
             "-"*)
                 # unknown option (unmatched -<foo>)
                 echo "unrecognized argument: ${1}" && echo
@@ -116,10 +122,11 @@ process_command_line()
                 ;;
 
             *)
-                if [[ -d ${1} ]]; then
-                    PURGELIST_DIRS+=($(realpath "${1}")) # save directory in an array for later
-                elif [[ -f ${1} || -L ${1} ]]; then
+                # a symlink is removed itself, never followed: 'rm -rf link' removes only the link
+                if [[ -L ${1} || -f ${1} ]]; then
                     PURGELIST_FILES+=("${1}") # save file,symlink in an array for later
+                elif [[ -d ${1} ]]; then
+                    PURGELIST_DIRS+=("$(realpath -- "${1}")") # save directory in an array for later
                 else
                     # unknown option
                     echo "unrecognized argument - no such file or directory?: ${1}" && echo
@@ -140,7 +147,7 @@ process_command_line()
 #----------------------------------------------------------------------------
 get_confirmation()
 {
-    local msg="$@"
+    local msg="$*"
     confirmed=0
     if [[ "NO" == "${CONFIRM}" ]]; then
         confirmed=1
@@ -174,120 +181,196 @@ verbose_echo()
 #----------------------------------------------------------------------------
 log_msg()
 {
-    local timestamp="$(date +%F@%H:%M:%S)"
-    mkdir -p ${LOGDIR} || exit 1
-    echo -e "[${timestamp}]: ${@}" >> ${LOGFILE}
+    local timestamp
+    timestamp="$(date +%F@%H:%M:%S)"
+    mkdir -p "${LOGDIR}" || exit 1
+    echo -e "[${timestamp}]: $*" >> "${LOGFILE}"
 }
 
 
 
 #----------------------------------------------------------------------------
-# determine GPFS fileset an item belongs to (if any)
+# print the GPFS fileset name of a path, or nothing if it has none or
+# mmlsattr cannot say. Only the value of the 'fileset name:' line: grepping
+# for 'fileset' also matched the 'file name:' line of any path containing it.
 #----------------------------------------------------------------------------
 get_fileset()
 {
-    fileset="INVALID"
+    [[ 1 -eq ${#} ]] || { echo "get_fileset() expecting only 1 argument!" >&2; exit 1; }
 
-    [[ 1 -eq ${#} ]] || { echo "get_fileset() expecting only 1 argument!"; exit 1; }
-
-    fileset=$(${MMLSATTR} -L ${1} 2>/dev/null | grep -i "fileset" || echo "not_GPFS")
-    echo "${fileset}"
+    [[ -x "${MMLSATTR}" ]] || return 0
+    "${MMLSATTR}" -L "${1}" 2>/dev/null | awk -F': *' '/^fileset name:/ { print $2; exit }' || true
 }
 
 
 
 #----------------------------------------------------------------------------
-# determine appropriate purge directory for a given item:
-#  walk up a directory tree to find topmost writable path on the same fileset
-#  set result as 'purgedir'
+# print 'device:fileset' for a directory. A rename(2) stays a rename only
+# within one key: a different device is another filesystem (or mount), a
+# different fileset makes GPFS refuse it, and 'mv' then copies instead.
+#----------------------------------------------------------------------------
+fs_key()
+{
+    local dev
+    dev=$(stat -c %d -- "${1}" 2>/dev/null) || { echo "unknown"; return 0; }
+    echo "${dev}:$(get_fileset "${1}")"
+}
+
+
+
+#----------------------------------------------------------------------------
+# refuse to purge an item, with the reason
+#----------------------------------------------------------------------------
+refuse()
+{
+    local item="${1}"; shift
+    echo "Cannot purge ${item}: $*" >&2
+    exit 1
+}
+
+
+
+#----------------------------------------------------------------------------
+# choose the purge directory for one directory item, creating nothing.
+#  walk up from the item's parent, as long as every directory is on the
+#  same device and fileset, and keep the topmost writable one: its .PURGE/
+#  is where the item will be renamed to.
+#  sets 'purgedir' and 'walk_stop' (why the walk ended)
+#----------------------------------------------------------------------------
+find_purgedir()
+{
+    [[ 1 -eq ${#} ]] || { echo "find_purgedir() expecting only 1 argument!" >&2; exit 1; }
+
+    local item="${1}"
+    local parent="${item%/*}"
+    [[ -n "${parent}" ]] || parent="/"
+
+    purgedir="INVALID"
+    walk_stop=""
+
+    case "${item}" in
+        */.PURGE|*/.PURGE/*) refuse "${item}" "it is a .PURGE directory or inside one" ;;
+    esac
+    [[ "/" != "${item}" ]] || refuse "${item}" "it is the root directory"
+    [[ -w "${parent}" ]] || refuse "${item}" "its parent ${parent} is not writable"
+    [[ -w "${item}" ]] \
+        || refuse "${item}" "it is not writable (moving a directory rewrites its '..' entry)"
+
+    # on GPFS the fileset decides where a rename can go: never guess it
+    local fstype
+    fstype=$(stat -f -c %T -- "${parent}" 2>/dev/null || echo "unknown")
+    if [[ "gpfs" == "${fstype}" ]]; then
+        [[ -x "${MMLSATTR}" ]] \
+            || refuse "${item}" "it is on GPFS but ${MMLSATTR} is not available to read its fileset"
+        [[ -n "$(get_fileset "${parent}")" ]] \
+            || refuse "${item}" "${MMLSATTR} could not read the fileset of ${parent}"
+    fi
+
+    local key
+    key=$(fs_key "${parent}")
+    [[ "unknown" != "${key}" ]] || refuse "${item}" "cannot stat ${parent}"
+    [[ "$(fs_key "${item}")" == "${key}" ]] \
+        || refuse "${item}" "it is a fileset junction or a mount point, which cannot be moved"
+
+    # the parent is writable and on the same key: the lowest candidate
+    local top="${parent}" dir="${parent}" up
+    walk_stop="it reached /"
+    while [[ "/" != "${dir}" ]]; do
+        up=$(dirname "${dir}")
+        [[ "/" != "${up}" ]] || break
+        if [[ "$(fs_key "${up}")" != "${key}" ]]; then
+            walk_stop="the directory above ${dir} is on another fileset or filesystem"
+            break
+        fi
+        [[ -w "${up}" ]] && top="${up}"
+        dir="${up}"
+    done
+
+    if [[ "/" == "${top}" ]]; then
+        purgedir="/.PURGE"
+    else
+        purgedir="${top}/.PURGE"
+    fi
+
+    # an existing .PURGE must be a real directory: a symlink there would send
+    # every user's items wherever it points. And it must be usable by us.
+    # (checked here, so the pre-check before the prompt and --where see it)
+    if [[ -L "${purgedir}" || ( -e "${purgedir}" && ! -d "${purgedir}" ) ]]; then
+        refuse "${item}" "${purgedir} exists but is not a directory: $(ls -ld "${purgedir}")"
+    fi
+    if [[ -d "${purgedir}" && ! -w "${purgedir}" ]]; then
+        refuse "${item}" "the existing purge directory is not writable, check its ownership" \
+               "and permissions: $(ls -ld "${purgedir}")"
+    fi
+}
+
+
+
+#----------------------------------------------------------------------------
+# determine and prepare the purge directory for a directory item:
+#  create it if needed, check it is usable, remember it for --clean
+#  sets 'purgedir' and 'walk_stop'
 #----------------------------------------------------------------------------
 get_purgedir()
 {
-    [[ 1 -eq ${#} ]] || { echo "get_topmost_writable_directory() expecting only 1 argument!"; exit 1; }
+    [[ 1 -eq ${#} ]] || { echo "get_purgedir() expecting only 1 argument!" >&2; exit 1; }
 
-    purgedir="INVALID"
+    local item="${1}"
+    find_purgedir "${item}"
 
-    local topdir="${1}"
-    local topdir_fileset="$(get_fileset ${topdir})"
+    # create purgedir if needed
+    if [[ ! -d "${purgedir}" ]]; then
 
-    #echo ${topdir}
-    #echo ${topdir_fileset}
-
-    local top_writable="INVALID"
-    local dir=$(realpath "${topdir}")
-
-    # walk up the directory tree; saving the topmost
-    # writable directory on the same fileset - so that mv's remain fast.
-    while [[ "${dir}" != "/" ]]; do
-        if [[ -w "${dir}" ]]; then
-            if [[ "$(get_fileset ${dir})" == "${topdir_fileset}" ]]; then
-                top_writable="${dir}"
-            fi
+        # a new .PURGE/ is as shared as the directory it is made in: whoever
+        # could create it there can use it. When shared, it takes that
+        # directory's group (mkdir gives the creator's own unless that one is
+        # setgid), setgid keeps the group for what goes in, and the sticky bit
+        # stops users removing each other's stashes.
+        # (a directory writable only through an ACL is not seen as shared)
+        local top="${purgedir%/.PURGE}"
+        [[ -n "${top}" ]] || top="/"
+        local top_mode newdir_mode="u=rwx,g=rx,o=rx" shared=0
+        top_mode=$(stat -c %a -- "${top}")
+        top_mode=$(( 8#${top_mode} ))
+        if (( top_mode & 8#020 )); then
+            newdir_mode="u=rwx,g=rwx,o=rx"; shared=1
         fi
-        dir=$(dirname "${dir}")
-    done
+        if (( top_mode & 8#002 )); then
+            newdir_mode="${newdir_mode%,o=rx},o=rwx"; shared=1
+        fi
 
-    # no suitable path found - error
-    if [[ "INVALID" == "${top_writable}" ]]; then
-        echo "Cannot purge ${topdir}"
-        echo "no writable directories in hierarchy found!"
-        exit 1
-
-    # otherwise;
-    else
-        purgedir=$(realpath "${top_writable}/.PURGE")
-        #echo "${top_writable}"
-        #echo "${purgedir}"
-
-        # create purgedir if needed
-        if [[ ! -d ${purgedir} ]]; then
-
-            # defult permissions for new .PURGE/ directories -
-            # (make group writable on campaign, but don't be tricked by
-            # '/glade/campaign/work/'  - same as /glade/work)
-            local newdir_mode="u=rwx,g=rx,o=rx"
-            local set_sticky_bit=0
-            local set_setgid=0
-
-            case "${topdir}" in
-                "/glade/campaign/work/"*) ;;
-                "/gpfs/csfs1/work/"*) ;;
-                "/glade/campaign/"*) ;& # <-- Fallthrough
-                "/gpfs/csfs1/"*)
-                    newdir_mode="u=rwx,g=rwx,o=rx"
-                    set_sticky_bit=1
-                    set_setgid=1
-                    ;;
-            esac
-
-            message="Creating new purge directory: ${purgedir}"
-            verbose_echo "${message}"
-            mkdir -p --mode=${newdir_mode} ${purgedir}
-            if [[ 1 -eq ${set_sticky_bit} ]]; then
-                chmod +t ${purgedir}
-            fi
-            if [[ 1 -eq ${set_setgid} ]]; then
-                chmod g+s ${purgedir}
+        # no 'mkdir -p': if another user creates it first, use theirs, and
+        # leave its mode to its owner
+        if mkdir --mode="${newdir_mode}" -- "${purgedir}" 2>/dev/null; then
+            verbose_echo "Creating new purge directory: ${purgedir}"
+            if [[ 1 -eq ${shared} ]]; then
+                # before the chmod: a chgrp may clear setgid. Best effort, as
+                # only a member of the group can give it the directory.
+                chgrp --reference="${top}" -- "${purgedir}" 2>/dev/null || true
+                chmod g+s,+t "${purgedir}"
             fi
 
             # only log now - if successful
-            log_msg "Creating new purge directory: '$(ls -ld ${purgedir})'"
-
-        # exists but not writable - error
-        elif [[ ! -w ${purgedir} ]]; then
-            echo "ERROR: cannot write to existing purge directory - check ownership and permissions::"
-            ls -ld ${purgedir}
-            exit 1
+            log_msg "Creating new purge directory: '$(ls -ld "${purgedir}")'"
+        elif [[ ! -d "${purgedir}" || -L "${purgedir}" ]]; then
+            refuse "${item}" "cannot create ${purgedir}"
         fi
-
-        # we have a usable purgedir - save its existence for future cleanup
-        # append if not in list
-        # grep:
-        #     -F: fixed string match (not regex),
-        #     -x: match the whole line,
-        #     -q: quiet, no output — just returns 0 or 1.
-        grep -Fxq "${purgedir}" "${KNOWN_PURGEDIRS}" 2>/dev/null || echo "${purgedir}" >> "${KNOWN_PURGEDIRS}"
     fi
+
+    # exists but not writable - error
+    if [[ ! -w "${purgedir}" ]]; then
+        echo "ERROR: cannot write to existing purge directory - check ownership and permissions::"
+        ls -ld "${purgedir}"
+        exit 1
+    fi
+
+    # we have a usable purgedir - save its existence for future cleanup
+    # append if not in list
+    # grep:
+    #     -F: fixed string match (not regex),
+    #     -x: match the whole line,
+    #     -q: quiet, no output — just returns 0 or 1.
+    grep -Fxq "${purgedir}" "${KNOWN_PURGEDIRS}" 2>/dev/null || echo "${purgedir}" >> "${KNOWN_PURGEDIRS}"
 }
 
 
@@ -297,7 +380,7 @@ get_purgedir()
 #----------------------------------------------------------------------------
 stash_items()
 {
-    local lockfile=${CONFDIR}/stash.lock
+    local lockfile="${CONFDIR}/stash.lock"
     (
         flock -w 1 9 || { echo "cannot obtain lock on ${lockfile}"; exit 1; }
 
@@ -305,35 +388,48 @@ stash_items()
             return 0
         fi
 
-        get_confirmation "\nAre you sure you want to purge\n${@}\nFrom the filesystem (y/n)?"
+        # refuse before touching anything, not partway through the list
+        for item in "$@"; do
+            [[ -L ${item} || -f ${item} ]] || find_purgedir "${item}"
+        done
 
-        local timestamp=$(date +%F)
+        get_confirmation "\nAre you sure you want to purge\n$*\nFrom the filesystem (y/n)?"
 
-        for item in ${@}; do
+        local timestamp
+        timestamp=$(date +%F)
+
+        for item in "$@"; do
 
             # remove files/symlinks
-            if [[ -f ${item} || -L ${item} ]]; then
+            if [[ -L ${item} || -f ${item} ]]; then
                 verbose_echo "  --> Removing ${item}"
-                /bin/rm -f ${item}
+                /bin/rm -f -- "${item}"
                 continue
             fi
 
             # directories
-            get_purgedir ${item}
+            get_purgedir "${item}"
             [[ -w "${purgedir}" ]] || { echo "ERROR: no writable purge directory found: purgedir=${purgedir}"; exit 1; }
 
-            item_tmpdir=$(mktemp -d --tmpdir=${purgedir} ${USER}-purge-${timestamp}.XXXXXXXXXX)
+            item_tmpdir=$(mktemp -d --tmpdir="${purgedir}" "${USER}-purge-${timestamp}.XXXXXXXXXX")
             # attempt to give 'csgteam' read permissions to the tmpdir via ACL - ignoring errors
             # (will not change permissions of contents)
-            setfacl -m u:csgteam:rX ${item_tmpdir} 2>/dev/null || true
+            setfacl -m u:csgteam:rX "${item_tmpdir}" 2>/dev/null || true
 
-            # move the requested directory into a new directory under purgedir, with logging
-            if [[ -w ${item_tmpdir} ]] ; then
+            # move the requested directory into a new directory under purgedir, with logging.
+            # rename(2) itself, not 'mv': mv copies and deletes when a rename crosses
+            # a fileset or filesystem, and a purge must never copy
+            if [[ -w "${item_tmpdir}" ]] ; then
                 message="Moving '${item}' into '${item_tmpdir}' for deferred removal"
                 verbose_echo "  --> ${message}"
-                mv ${item} ${item_tmpdir}
-                log_msg "${message}"
-                echo "${message}" > ${item_tmpdir}/stash.log
+                local err
+                if ! err=$(perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' -- \
+                               "${item}" "${item_tmpdir}/${item##*/}" 2>&1); then
+                    /bin/rmdir -- "${item_tmpdir}" 2>/dev/null || true
+                    refuse "${item}" "cannot rename it into ${purgedir}: ${err}"
+                fi
+                log_msg "${message} (the search for a purge directory stopped because ${walk_stop})"
+                echo "${message}" > "${item_tmpdir}/stash.log"
 
                 # error handling
             else
@@ -342,7 +438,7 @@ stash_items()
             fi
         done
 
-    ) 9>${lockfile}
+    ) 9>"${lockfile}"
 }
 
 
@@ -362,11 +458,11 @@ update_known_purgedirs()
 
         # Keep only existing directories
         if [[ -d "${dir}" ]]; then
-            if [[ -n "$(ls -A ${dir})" ]]; then
+            if [[ -n "$(ls -A "${dir}")" ]]; then
                 echo "${dir}" >> "$tmp"
             else
                 verbose_echo "cleanup: ${dir} exists but is empty, removing..."
-                /bin/rmdir ${dir} 2>/dev/null \
+                /bin/rmdir -- "${dir}" 2>/dev/null \
                     && log_msg "Removing empty purge directory: ${dir}" \
                         || echo "${dir}" >> "$tmp"
             fi
@@ -384,18 +480,22 @@ update_known_purgedirs()
 
 
 #----------------------------------------------------------------------------
-# remove an individual directory
+# remove an individual directory; returns 1 if any of it is left.
+#  no step may end the run: a file that cannot be removed, a missing 'lfs', or
+#  parallel rmdir batches racing each other leave work for 'rm -rf' to finish,
+#  and the caller goes on to the next directory.
 #----------------------------------------------------------------------------
 purge_subdir()
 {
-    [[ 1 -eq ${#} ]] || { echo "ERROR: expecting 1 argument, \$@="$@; exit 1; }
+    [[ 1 -eq ${#} ]] || { echo "ERROR: expecting 1 argument, \$@=$*"; exit 1; }
 
-    local my_subdir=$(realpath "${1}")
+    local my_subdir
+    my_subdir=$(realpath -- "${1}")
     local maxargs=10000
     local n_concurrent=6
 
     # does my_subdir still exist? could have been cleaned up by a different process
-    [[ -d ${my_subdir} ]] || return
+    [[ -d "${my_subdir}" ]] || return 0
 
     # pedantic error checking; make sure we're removing something under a ".PURGE" directory
     [[ "${my_subdir}" == *"/.PURGE/"* ]] || { echo "Refusing to process ${my_subdir} - path does not contain \"/.PURGE/\"!"; exit 1; }
@@ -406,18 +506,33 @@ purge_subdir()
 
     log_msg "Purging '${my_subdir}'"
 
-    # ${find_cmd} any regular files, symlinks, etc...
-    ${find_cmd} ${my_subdir} ! -type d -print0 2>/dev/null | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rm -f
+    # 'lfs find' on Lustre, where it is faster; plain find everywhere else
+    local find_cmd=(find)
+    if command -v lfs >/dev/null 2>&1 \
+            && [[ "lustre" == "$(stat -f -c %T -- "${my_subdir}" 2>/dev/null)" ]]; then
+        find_cmd=(lfs find)
+    fi
+
+    # any regular files, symlinks, etc...
+    "${find_cmd[@]}" "${my_subdir}" ! -type d -print0 2>/dev/null \
+        | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rm -f || true
 
     # remove empty directories
-    find ${my_subdir} -depth -type d -print0 2>/dev/null | xargs 2>/dev/null --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir
-    #find ${my_subdir} -type d -empty -print0 | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir
+    find "${my_subdir}" -depth -type d -print0 2>/dev/null \
+        | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir 2>/dev/null || true
 
     # rm -rf last resort, if it still exists
-    if [[ -d ${my_subdir} ]]; then
+    if [[ -d "${my_subdir}" ]]; then
         verbose_echo "falling back to rm -rf ${my_subdir}"
-        /bin/rm -vrf ${my_subdir}
+        /bin/rm -rf -- "${my_subdir}" || true
     fi
+
+    if [[ -e "${my_subdir}" ]]; then
+        echo "WARNING: could not remove all of ${my_subdir}" >&2
+        log_msg "Could not remove all of '${my_subdir}'"
+        return 1
+    fi
+    return 0
 }
 
 
@@ -427,7 +542,7 @@ purge_subdir()
 #----------------------------------------------------------------------------
 purge_directories()
 {
-    local lockfile=${CONFDIR}/purge.lock
+    local lockfile="${CONFDIR}/purge.lock"
     (
         flock -w 1 9 || { echo "cannot obtain lock on ${lockfile}"; exit 1; }
 
@@ -435,7 +550,8 @@ purge_directories()
         [[ -s "${KNOWN_PURGEDIRS}" ]] || return 0
 
         # ... commands executed under lock ...
-        get_confirmation  "\nAre you sure you want to purge items in\n$(cat ${KNOWN_PURGEDIRS} | tr '\n' ' ')\nFrom the filesystem (y/n)?"
+        local leftovers=0
+        get_confirmation  "\nAre you sure you want to purge items in\n$(tr '\n' ' ' < "${KNOWN_PURGEDIRS}")\nFrom the filesystem (y/n)?"
 
         while IFS= read -r purgedir; do
 
@@ -443,15 +559,21 @@ purge_directories()
 
             # be sure purgedir is available, and usable, so
             # we don't remove stuff in the wrong place!!
-            [[ -d ${purgedir} ]] || continue
-            (cd ${purgedir} && pwd >/dev/null 2>&1) || { echo "cannot cd into ${purgedir}!" ; exit 1; }
+            [[ -d "${purgedir}" ]] || continue
+            if ! (cd "${purgedir}" && pwd >/dev/null 2>&1); then
+                echo "WARNING: cannot cd into ${purgedir}, skipping it" >&2
+                leftovers=1
+                continue
+            fi
 
-            # loop over top-level subdirectories from purgedir
+            # loop over top-level subdirectories from purgedir: only our own.
+            # In a shared .PURGE anyone can make a directory with our name on it.
             while read -r -d '' subdir; do
 
-                purge_subdir ${subdir}
+                purge_subdir "${subdir}" || leftovers=1
 
-            done < <(find ${purgedir} -maxdepth 1 -mindepth 1 -type d -name "${USER}-purge-*"  -print0)
+            done < <(find "${purgedir}" -maxdepth 1 -mindepth 1 -type d -name "${USER}-purge-*" \
+                          -user "$(id -u)" -print0)
             # end loop on subdirectories
 
         done < "${KNOWN_PURGEDIRS}"
@@ -459,9 +581,40 @@ purge_directories()
 
         update_known_purgedirs
 
+        if [[ 0 -ne ${leftovers} ]]; then
+            echo "Done, but some stashed items are left (see the warnings above)." >&2
+            exit 1
+        fi
         verbose_echo "Done."
 
-    ) 9>${lockfile}
+    ) 9>"${lockfile}"
+}
+
+
+
+#----------------------------------------------------------------------------
+# --where: for each item, print where it would go and why; create nothing.
+#  exits 1 if any item would be refused
+#----------------------------------------------------------------------------
+show_where()
+{
+    local item rc=0 state
+    for item in "$@"; do
+        if [[ -L ${item} || -f ${item} ]]; then
+            echo "${item}: a file or symlink, removed directly"
+            continue
+        fi
+        # find_purgedir exits on a refusal: run it in a subshell
+        if ! (
+            find_purgedir "${item}"
+            state="new"
+            [[ -d "${purgedir}" ]] && state="exists"
+            echo "${item} -> ${purgedir} (${state}; the search stopped because ${walk_stop})"
+        ); then
+            rc=1
+        fi
+    done
+    return ${rc}
 }
 
 
@@ -469,7 +622,13 @@ purge_directories()
 #----------------------------------------------------------------------------
 # Main program follows
 #----------------------------------------------------------------------------
-process_command_line ${@}
+process_command_line "$@"
+
+if [[ "YES" == "${WHERE}" ]]; then
+    where_rc=0
+    show_where "${PURGELIST_FILES[@]}" "${PURGELIST_DIRS[@]}" || where_rc=$?
+    exit ${where_rc}
+fi
 
 stash_items "${PURGELIST_FILES[@]}" "${PURGELIST_DIRS[@]}"
 [[ "YES" == "${SPAWN_PURGE}" ]] && purge_directories

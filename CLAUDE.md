@@ -80,7 +80,8 @@ authority.
   directory: file names, log lines and the rename-into-place rule are the contract. Wording on
   the terminal is free to differ; numbers and states are not. Each difference from the bash tool
   is listed in the tool's README and in the pull request.
-- The bash `glade_hsm` and `glade_purge` take bug fixes only, mirrored to csg-utils.
+- The bash `glade_hsm` takes bug fixes only, since `glade_hsm2` replaces it. `glade_purge` has no
+  replacement and takes improvements too. Both are mirrored to csg-utils.
 - `hpc_file_utils/hsm/` imports nothing from `hpc_file_utils/walk/`. The bash tool's scanner and
   `sync/split_pair.py` run with nothing installed, so they keep their own copies of helpers.
 - Thresholds, GPFS bits and default paths live on both the bash and the Python side: a change

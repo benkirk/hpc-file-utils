@@ -12,13 +12,6 @@ tools/glade_hsm/glade_hsm SC2206 2
 tools/glade_hsm/test.sh SC2046 1
 tools/glade_hsm/test.sh SC2155 1
 tools/glade_purge/common.sh SC2148 1
-tools/glade_purge/glade_purge SC2046 1
-tools/glade_purge/glade_purge SC2068 3
-tools/glade_purge/glade_purge SC2124 1
-tools/glade_purge/glade_purge SC2145 3
-tools/glade_purge/glade_purge SC2155 5
-tools/glade_purge/glade_purge SC2174 1
-tools/glade_purge/glade_purge SC2207 1
 tools/glade_purge/test.sh SC2034 1
 tools/glade_purge/test.sh SC2046 1
 tools/glade_purge/test.sh SC2068 8
