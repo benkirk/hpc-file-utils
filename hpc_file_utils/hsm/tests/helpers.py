@@ -5,6 +5,7 @@ import os
 import stat
 
 from hpc_file_utils.hsm.gpfs import GpfsAttrs
+from hpc_file_utils.hsm.requests import iter_logs, label, load_requests, requests_for
 
 MiB = 1024 * 1024
 
@@ -36,3 +37,24 @@ def real(path, size):
         f.flush()
         os.fsync(f.fileno())      # Lustre reports st_blocks late otherwise
     return str(path)
+
+
+def find_requests(log_dir, path, is_dir=True, now=None):
+    """requests_for() over a fresh load_requests(log_dir)."""
+    return requests_for(load_requests(log_dir, now=now), path, is_dir)
+
+
+def bash_finds(log_dir, path, now=None):
+    """The logs bash `status <dir>` shows: recall-*<label>*.log, recent, mentioning path."""
+    lab = label(path)
+    out = []
+    for p in iter_logs(log_dir, now=now):
+        n = os.path.basename(p)
+        if n.startswith("recall-") and lab in n:
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    if path in f.read():
+                        out.append(p)
+            except OSError:
+                pass
+    return sorted(out)

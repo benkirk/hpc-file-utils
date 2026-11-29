@@ -1,6 +1,7 @@
 """settings.py: the one home of glade_hsm2's environment settings, and the README's table."""
 
 import ast
+import os
 import re
 from pathlib import Path
 
@@ -42,3 +43,23 @@ def test_the_heuristic_knobs_are_read_when_used_not_at_import(monkeypatch, tmp_p
     monkeypatch.setenv("HSM_THRESHOLD_SIZE_CHECK", str(300 * MiB))
     assert classify.classify(f).state == classify.ON_DISK
     assert scan(str(tmp_path), threads=2).offline == 0
+
+
+def test_the_block_size_is_read_when_used_not_at_import(monkeypatch, tmp_path):
+    """GPFS_BLOCKSIZE reaches classify() and scan() alike (the on-disk bytes are
+    min(size, blocks x block size), so a mostly sparse file shows the change)."""
+    d = tmp_path / "d"
+    d.mkdir()
+    f = d / "mostly-sparse.dat"
+    with open(f, "wb") as out:
+        out.write(b"x")
+        out.truncate(MiB)
+        out.flush()
+        os.fsync(out.fileno())      # Lustre reports st_blocks late otherwise (helpers.real)
+    blocks = os.lstat(f).st_blocks
+    assert 0 < blocks * 4096 < MiB, "needs a filesystem with sparse files"
+    for bs in (512, 4096):
+        monkeypatch.setenv("GPFS_BLOCKSIZE", str(bs))
+        info = classify.classify(str(f))
+        assert (info.alloc_bytes, info.ondisk_bytes) == (blocks * bs, blocks * bs)
+        assert scan(str(d), threads=2).ondisk_bytes == blocks * bs

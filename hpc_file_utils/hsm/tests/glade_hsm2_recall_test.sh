@@ -16,24 +16,8 @@
 
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(cd "${here}/../../.." && pwd)"
-bash_tool="${repo}/tools/glade_hsm/glade_hsm"
-py="${HFU_PYTHON:-python3}"
-
-for cmd in sha256sum realpath truncate "${py}"; do
-    command -v "${cmd}" >/dev/null 2>&1 || { echo "SKIP: ${cmd} not found"; exit 77; }
-done
-"${py}" -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
-    || { echo "SKIP: ${py} is older than 3.10"; exit 77; }
-gnu_find=false
-find / -maxdepth 0 -readable >/dev/null 2>&1 && gnu_find=true    # bash status needs it
-
-scratch="$(mktemp -d)"
-trap 'chmod -R u+rwX "${scratch}" 2>/dev/null; rm -rf "${scratch}"' EXIT
-scratch="$(realpath "${scratch}")"
-export HOME="${scratch}" GLADE_HSM_ROOTS="${scratch}/campaign/"
-export GLADE_HSM_NO_GPFS=1 GLADE_HSM_STATUS_FILE="${scratch}/no-hsm.status"
-export PYTHONPATH="${repo}${PYTHONPATH:+:${PYTHONPATH}}"
+# shellcheck source=hpc_file_utils/hsm/tests/lib.sh
+source "${here}/lib.sh"
 umask 022
 
 MiB=1048576
@@ -57,9 +41,6 @@ fi
 echo y > "${scratch}/answer.y"
 echo n > "${scratch}/answer.n"
 
-status=0
-ok()   { echo "ok   - $*"; }
-fail() { echo "FAIL - $*"; status=1; }
 
 # <tool> <log_dir> <answer file> <args...>
 recall()
@@ -80,7 +61,6 @@ count()   { find "${1}" -maxdepth 1 -name "${2}" | wc -l | tr -d ' '; }
 labels()  { find "${1}" -maxdepth 1 -name '*.filelist' -exec basename {} \; \
               | sed -n 's/^recall-.*-\([0-9a-f]\{16\}\)-[0-9-]*@[0-9:]*\.filelist$/\1/p' | sort; }
 mode()    { "${py}" -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "${1}"; }
-show()    { echo "${1}" | sed 's/^/    /'; }
 
 for kind in dir file; do
     if [[ ${kind} == dir ]]; then

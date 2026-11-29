@@ -21,9 +21,10 @@ benchmark scripts kept outside this repository.
 ## Open
 
 - **Tests that assert a timing outcome can fail on a loaded machine.**
-  `test_walkstat_stats_a_big_directory_on_every_rank` and
-  `test_every_rank_gets_work_through_sharing` require that more than one rank gets work
-  through a `share`. A share reply needs the scanning rank to tick while others are idle; with
+  `test_walkstat_stats_a_big_directory_on_every_rank`,
+  `test_every_rank_gets_work_through_sharing` and
+  `test_walkfind_on_a_wide_directory_shares_its_batches` (asserts `shared > 0`; seen
+  2026-11-28) require that more than one rank gets work through a `share`. A share reply needs the scanning rank to tick while others are idle; with
   more test workers than cores, the scanning rank can finish before an idle rank's request
   arrives. Both pass alone and in `make test-pbs` (noted in indexes-2; seen again on a
   4-core container).

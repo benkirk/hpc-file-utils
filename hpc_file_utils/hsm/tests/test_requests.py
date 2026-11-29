@@ -7,6 +7,8 @@ from datetime import datetime
 import pytest
 
 from hpc_file_utils.hsm import requests as rq
+from hpc_file_utils.hsm import submit as sm
+from hpc_file_utils.hsm.tests.helpers import bash_finds, find_requests
 from hpc_file_utils.hsm.service import read_status, split_checked
 
 HSM_DATA = "/glade/campaign/cisl/csg/hsm_data/COLD_STORAGE"
@@ -64,21 +66,21 @@ def test_states_and_locations(logs):
     dir_recall(logs, "u2", cold, "2026-11-01@09:30:00",
                "2026-11-01@09:40:00: status: recall in progress")
     dir_recall(logs, "u3", cold, "2026-11-02@09:00:00", *DONE, where=logs / "completed")
-    reqs = {r.user: r for r in rq.find_requests(str(logs), cold)}
+    reqs = {r.user: r for r in find_requests(str(logs), cold)}
     assert reqs["u1"].state == rq.QUEUED and reqs["u1"].state_time == reqs["u1"].submitted
     assert reqs["u2"].state == rq.IN_PROGRESS
     assert reqs["u2"].state_time == datetime(2026, 11, 1, 9, 40)
     assert reqs["u3"].state == rq.COMPLETE and reqs["u3"].completed_dir
     assert reqs["u3"].summary[0].startswith("Total Files (disk/tape): 2")
-    assert [r.user for r in rq.find_requests(str(logs), cold)] == ["u1", "u2", "u3"]
+    assert [r.user for r in find_requests(str(logs), cold)] == ["u1", "u2", "u3"]
 
 
 def test_old_logs_are_ignored(logs):
     cold = "/c/p/COLD_STORAGE/run"
     dir_recall(logs, "old", cold, "2026-09-01@09:00:00", age_days=40)
     dir_recall(logs, "new", cold, "2026-11-01@09:00:00", age_days=30)
-    assert [r.user for r in rq.find_requests(str(logs), cold)] == ["new"]
-    assert len(rq.bash_finds(str(logs), cold)) == 1
+    assert [r.user for r in find_requests(str(logs), cold)] == ["new"]
+    assert len(bash_finds(str(logs), cold)) == 1
 
 
 def test_parent_and_subdirectory_requests(logs):
@@ -87,13 +89,13 @@ def test_parent_and_subdirectory_requests(logs):
     dir_recall(logs, "this", cold + "/run", "2026-11-01@09:01:00")
     dir_recall(logs, "sub", cold + "/run/x", "2026-11-01@09:02:00")
     dir_recall(logs, "sibling", cold + "/run2", "2026-11-01@09:03:00")  # prefix, not a parent
-    rel = {r.user: r.relation for r in rq.find_requests(str(logs), cold + "/run")}
+    rel = {r.user: r.relation for r in find_requests(str(logs), cold + "/run")}
     assert rel == {"parent": "parent", "this": "this", "sub": "subdir"}
     # bash shows only requests for the path itself
-    assert [os.path.basename(p).split("-")[1] for p in rq.bash_finds(str(logs), cold + "/run")] \
+    assert [os.path.basename(p).split("-")[1] for p in bash_finds(str(logs), cold + "/run")] \
         == ["this"]
     # for a file, a request for a subdirectory cannot concern it
-    rel = {r.user for r in rq.find_requests(str(logs), cold + "/run", is_dir=False)}
+    rel = {r.user for r in find_requests(str(logs), cold + "/run", is_dir=False)}
     assert rel == {"parent", "this"}
 
 
@@ -103,10 +105,10 @@ def test_file_requests_match_through_their_filelist(logs):
              f"{ts}: requested file list: '{logs}/recall-u-0123456789abcdef-{ts}.filelist'"]
     write_log(logs, f"recall-u-0123456789abcdef-{ts}.log", lines,
               filelist=["/c/p/COLD_STORAGE/run/a.dat", "/c/p/COLD_STORAGE/other/b.dat"])
-    (r,) = rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run")
+    (r,) = find_requests(str(logs), "/c/p/COLD_STORAGE/run")
     assert (r.relation, r.nfiles, r.target) == ("files", 2, None)
-    assert rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run/a.dat", is_dir=False)
-    assert not rq.find_requests(str(logs), "/c/p/COLD_STORAGE/elsewhere")
+    assert find_requests(str(logs), "/c/p/COLD_STORAGE/run/a.dat", is_dir=False)
+    assert not find_requests(str(logs), "/c/p/COLD_STORAGE/elsewhere")
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
@@ -116,7 +118,7 @@ def test_unreadable_filelist_matches_nothing(logs):
               [f"{ts}: u initiated recall request of 1 files"],
               filelist=["/c/p/COLD_STORAGE/run/a.dat"])
     os.chmod(logs / f"recall-u-0123456789abcdef-{ts}.filelist", 0)
-    assert rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run") == []
+    assert find_requests(str(logs), "/c/p/COLD_STORAGE/run") == []
 
 
 def test_migrate_logs(logs):
@@ -125,9 +127,9 @@ def test_migrate_logs(logs):
         f"{ts}: User: u",
         f"{ts}: Original Directory: /c/p/run",
         f"{ts}: New Directory:      /c/p/COLD_STORAGE/run"])
-    (r,) = rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run")
+    (r,) = find_requests(str(logs), "/c/p/COLD_STORAGE/run")
     assert (r.kind, r.user, r.origin, r.relation) == ("migrate", "u", "/c/p/run", "this")
-    (r,) = rq.find_requests(str(logs), "/c/p/COLD_STORAGE")
+    (r,) = find_requests(str(logs), "/c/p/COLD_STORAGE")
     assert r.relation == "subdir"
 
 
@@ -175,11 +177,11 @@ def _dir_line(target):
 def test_submit_recall_names_lines_and_modes(logs):
     old = os.umask(0o022)
     try:
-        with rq.RecallList(str(logs)) as rl:
+        with sm.RecallList(str(logs)) as rl:
             tmp = rl.path
             assert os.path.basename(tmp).startswith(".recall-")
             rl.add(["/c/p/COLD_STORAGE/run/a b.dat", "/c/p/COLD_STORAGE/run/x"])
-            log, flist = rq.submit_recall(str(logs), rl, rq.label("/c/p/COLD_STORAGE/run"),
+            log, flist = sm.submit_recall(str(logs), rl, rq.label("/c/p/COLD_STORAGE/run"),
                                           _dir_line("/c/p/COLD_STORAGE/run"), user="me",
                                           extra=["glade_hsm2: 2 offline files, 1.00 GiB"],
                                           now=lambda: datetime(2026, 11, 28, 9, 0, 1))
@@ -196,24 +198,24 @@ def test_submit_recall_names_lines_and_modes(logs):
     assert os.stat(log).st_mode & 0o777 == 0o644
     assert not os.path.exists(tmp)
     # and it reads back as a queued request for that directory
-    (r,) = rq.find_requests(str(logs), "/c/p/COLD_STORAGE/run")
+    (r,) = find_requests(str(logs), "/c/p/COLD_STORAGE/run")
     assert (r.user, r.state, r.filelist, r.relation) == ("me", rq.QUEUED, flist, "this")
-    assert rq.bash_finds(str(logs), "/c/p/COLD_STORAGE/run") == [log]
+    assert bash_finds(str(logs), "/c/p/COLD_STORAGE/run") == [log]
 
 
 def test_declined_or_failed_lists_leave_nothing(logs):
-    with rq.RecallList(str(logs)) as rl:
+    with sm.RecallList(str(logs)) as rl:
         rl.add(["/c/x"])
     assert os.listdir(logs) == []
     with pytest.raises(RuntimeError):
-        with rq.RecallList(str(logs)) as rl:
+        with sm.RecallList(str(logs)) as rl:
             rl.add(["/c/x"])
             raise RuntimeError("interrupted")
     assert os.listdir(logs) == []
 
 
 def test_paths_with_a_newline_are_skipped_and_counted(logs):
-    with rq.RecallList(str(logs)) as rl:
+    with sm.RecallList(str(logs)) as rl:
         rl.add(["/c/a", "/c/new\nline", "/c/b"])
         rl.close()
         assert (rl.count, rl.skipped_newline) == (2, 1)
@@ -226,9 +228,9 @@ def test_a_taken_name_moves_to_the_next_second(logs):
     sleeps = []
     names = []
     for _ in range(2):
-        with rq.RecallList(str(logs)) as rl:
+        with sm.RecallList(str(logs)) as rl:
             rl.add(["/c/x"])
-            names.append(rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"),
+            names.append(sm.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"),
                                           user="me", now=lambda: next(clock),
                                           sleep=sleeps.append)[0])
     assert [os.path.basename(n) for n in names] == [
@@ -240,11 +242,11 @@ def test_a_taken_name_moves_to_the_next_second(logs):
 def test_a_failed_rename_removes_the_log(logs, monkeypatch):
     def broken(src, dst):
         raise OSError(5, "Input/output error")
-    with rq.RecallList(str(logs)) as rl:
+    with sm.RecallList(str(logs)) as rl:
         rl.add(["/c/x"])
-        monkeypatch.setattr(rq.os, "replace", broken)
+        monkeypatch.setattr(sm.os, "replace", broken)
         with pytest.raises(OSError):
-            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+            sm.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
     assert os.listdir(logs) == []
 
 
@@ -284,10 +286,10 @@ def test_a_list_that_cannot_be_flushed_is_removed(logs):
             raise OSError(errno.ENOSPC, "No space left on device")
 
     with pytest.raises(OSError, match="No space left"):
-        with rq.RecallList(str(logs)) as rl:
+        with sm.RecallList(str(logs)) as rl:
             rl._f = Full(rl._f)
             rl.add(["/c/x"])
-            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+            sm.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
     assert os.listdir(logs) == []
 
 
@@ -299,8 +301,8 @@ def test_an_interrupted_log_write_leaves_neither_file(logs, monkeypatch, exc):
     def interrupted(fd, mode):
         raise exc
     with pytest.raises(type(exc)):
-        with rq.RecallList(str(logs)) as rl:
+        with sm.RecallList(str(logs)) as rl:
             rl.add(["/c/x"])
-            monkeypatch.setattr(rq.os, "fchmod", interrupted)
-            rq.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
+            monkeypatch.setattr(sm.os, "fchmod", interrupted)
+            sm.submit_recall(str(logs), rl, "0123456789abcdef", _dir_line("/c"), user="me")
     assert os.listdir(logs) == []
