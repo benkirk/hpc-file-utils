@@ -184,87 +184,154 @@ log_msg()
 
 
 #----------------------------------------------------------------------------
-# determine GPFS fileset an item belongs to (if any)
+# print the GPFS fileset name of a path, or nothing if it has none or
+# mmlsattr cannot say. Only the value of the 'fileset name:' line: grepping
+# for 'fileset' also matched the 'file name:' line of any path containing it.
 #----------------------------------------------------------------------------
 get_fileset()
 {
-    fileset="INVALID"
+    [[ 1 -eq ${#} ]] || { echo "get_fileset() expecting only 1 argument!" >&2; exit 1; }
 
-    [[ 1 -eq ${#} ]] || { echo "get_fileset() expecting only 1 argument!"; exit 1; }
-
-    fileset=$("${MMLSATTR}" -L "${1}" 2>/dev/null | grep -i "fileset" || echo "not_GPFS")
-    echo "${fileset}"
+    [[ -x "${MMLSATTR}" ]] || return 0
+    "${MMLSATTR}" -L "${1}" 2>/dev/null | awk -F': *' '/^fileset name:/ { print $2; exit }' || true
 }
 
 
 
 #----------------------------------------------------------------------------
-# determine appropriate purge directory for a given item:
-#  walk up a directory tree to find topmost writable path on the same fileset
-#  set result as 'purgedir'
+# print 'device:fileset' for a directory. A rename(2) stays a rename only
+# within one key: a different device is another filesystem (or mount), a
+# different fileset makes GPFS refuse it, and 'mv' then copies instead.
+#----------------------------------------------------------------------------
+fs_key()
+{
+    local dev
+    dev=$(stat -c %d -- "${1}" 2>/dev/null) || { echo "unknown"; return 0; }
+    echo "${dev}:$(get_fileset "${1}")"
+}
+
+
+
+#----------------------------------------------------------------------------
+# refuse to purge an item, with the reason
+#----------------------------------------------------------------------------
+refuse()
+{
+    local item="${1}"; shift
+    echo "Cannot purge ${item}: $*" >&2
+    exit 1
+}
+
+
+
+#----------------------------------------------------------------------------
+# choose the purge directory for one directory item, creating nothing.
+#  walk up from the item's parent, as long as every directory is on the
+#  same device and fileset, and keep the topmost writable one: its .PURGE/
+#  is where the item will be renamed to.
+#  sets 'purgedir' and 'walk_stop' (why the walk ended)
+#----------------------------------------------------------------------------
+find_purgedir()
+{
+    [[ 1 -eq ${#} ]] || { echo "find_purgedir() expecting only 1 argument!" >&2; exit 1; }
+
+    local item="${1}"
+    local parent="${item%/*}"
+    [[ -n "${parent}" ]] || parent="/"
+
+    purgedir="INVALID"
+    walk_stop=""
+
+    case "${item}" in
+        */.PURGE|*/.PURGE/*) refuse "${item}" "it is a .PURGE directory or inside one" ;;
+    esac
+    [[ "/" != "${item}" ]] || refuse "${item}" "it is the root directory"
+    [[ -w "${parent}" ]] || refuse "${item}" "its parent ${parent} is not writable"
+    [[ -w "${item}" ]] \
+        || refuse "${item}" "it is not writable (moving a directory rewrites its '..' entry)"
+
+    # on GPFS the fileset decides where a rename can go: never guess it
+    local fstype
+    fstype=$(stat -f -c %T -- "${parent}" 2>/dev/null || echo "unknown")
+    if [[ "gpfs" == "${fstype}" ]]; then
+        [[ -x "${MMLSATTR}" ]] \
+            || refuse "${item}" "it is on GPFS but ${MMLSATTR} is not available to read its fileset"
+        [[ -n "$(get_fileset "${parent}")" ]] \
+            || refuse "${item}" "${MMLSATTR} could not read the fileset of ${parent}"
+    fi
+
+    local key
+    key=$(fs_key "${parent}")
+    [[ "unknown" != "${key}" ]] || refuse "${item}" "cannot stat ${parent}"
+    [[ "$(fs_key "${item}")" == "${key}" ]] \
+        || refuse "${item}" "it is a fileset junction or a mount point, which cannot be moved"
+
+    # the parent is writable and on the same key: the lowest candidate
+    local top="${parent}" dir="${parent}" up
+    walk_stop="reached /"
+    while [[ "/" != "${dir}" ]]; do
+        up=$(dirname "${dir}")
+        [[ "/" != "${up}" ]] || break
+        if [[ "$(fs_key "${up}")" != "${key}" ]]; then
+            walk_stop="fileset or filesystem boundary at ${dir}"
+            break
+        fi
+        [[ -w "${up}" ]] && top="${up}"
+        dir="${up}"
+    done
+
+    if [[ "/" == "${top}" ]]; then
+        purgedir="/.PURGE"
+    else
+        purgedir="${top}/.PURGE"
+    fi
+}
+
+
+
+#----------------------------------------------------------------------------
+# determine and prepare the purge directory for a directory item:
+#  create it if needed, check it is usable, remember it for --clean
+#  sets 'purgedir' and 'walk_stop'
 #----------------------------------------------------------------------------
 get_purgedir()
 {
-    [[ 1 -eq ${#} ]] || { echo "get_topmost_writable_directory() expecting only 1 argument!"; exit 1; }
+    [[ 1 -eq ${#} ]] || { echo "get_purgedir() expecting only 1 argument!" >&2; exit 1; }
 
-    purgedir="INVALID"
+    local item="${1}"
+    find_purgedir "${item}"
 
-    local topdir="${1}"
-    local topdir_fileset="$(get_fileset "${topdir}")"
+    # an existing .PURGE must be a real directory: a symlink there would send
+    # every user's items wherever it points
+    if [[ -L "${purgedir}" || ( -e "${purgedir}" && ! -d "${purgedir}" ) ]]; then
+        refuse "${item}" "${purgedir} exists but is not a directory: $(ls -ld "${purgedir}")"
+    fi
 
-    #echo ${topdir}
-    #echo ${topdir_fileset}
+    # create purgedir if needed
+    if [[ ! -d "${purgedir}" ]]; then
 
-    local top_writable="INVALID"
-    local dir=$(realpath "${topdir}")
+        # defult permissions for new .PURGE/ directories -
+        # (make group writable on campaign, but don't be tricked by
+        # '/glade/campaign/work/'  - same as /glade/work)
+        local newdir_mode="u=rwx,g=rx,o=rx"
+        local set_sticky_bit=0
+        local set_setgid=0
 
-    # walk up the directory tree; saving the topmost
-    # writable directory on the same fileset - so that mv's remain fast.
-    while [[ "${dir}" != "/" ]]; do
-        if [[ -w "${dir}" ]]; then
-            if [[ "$(get_fileset "${dir}")" == "${topdir_fileset}" ]]; then
-                top_writable="${dir}"
-            fi
-        fi
-        dir=$(dirname "${dir}")
-    done
+        case "${item}" in
+            "/glade/campaign/work/"*) ;;
+            "/gpfs/csfs1/work/"*) ;;
+            "/glade/campaign/"*) ;& # <-- Fallthrough
+            "/gpfs/csfs1/"*)
+                newdir_mode="u=rwx,g=rwx,o=rx"
+                set_sticky_bit=1
+                set_setgid=1
+                ;;
+        esac
 
-    # no suitable path found - error
-    if [[ "INVALID" == "${top_writable}" ]]; then
-        echo "Cannot purge ${topdir}"
-        echo "no writable directories in hierarchy found!"
-        exit 1
-
-    # otherwise;
-    else
-        purgedir=$(realpath "${top_writable}/.PURGE")
-        #echo "${top_writable}"
-        #echo "${purgedir}"
-
-        # create purgedir if needed
-        if [[ ! -d "${purgedir}" ]]; then
-
-            # defult permissions for new .PURGE/ directories -
-            # (make group writable on campaign, but don't be tricked by
-            # '/glade/campaign/work/'  - same as /glade/work)
-            local newdir_mode="u=rwx,g=rx,o=rx"
-            local set_sticky_bit=0
-            local set_setgid=0
-
-            case "${topdir}" in
-                "/glade/campaign/work/"*) ;;
-                "/gpfs/csfs1/work/"*) ;;
-                "/glade/campaign/"*) ;& # <-- Fallthrough
-                "/gpfs/csfs1/"*)
-                    newdir_mode="u=rwx,g=rwx,o=rx"
-                    set_sticky_bit=1
-                    set_setgid=1
-                    ;;
-            esac
-
-            message="Creating new purge directory: ${purgedir}"
-            verbose_echo "${message}"
-            mkdir -p --mode="${newdir_mode}" "${purgedir}"
+        # no 'mkdir -p': if another user creates it first, use theirs, and
+        # leave its mode to its owner
+        if mkdir --mode="${newdir_mode}" -- "${purgedir}" 2>/dev/null; then
+            verbose_echo "Creating new purge directory: ${purgedir}"
             if [[ 1 -eq ${set_sticky_bit} ]]; then
                 chmod +t "${purgedir}"
             fi
@@ -274,22 +341,25 @@ get_purgedir()
 
             # only log now - if successful
             log_msg "Creating new purge directory: '$(ls -ld "${purgedir}")'"
-
-        # exists but not writable - error
-        elif [[ ! -w "${purgedir}" ]]; then
-            echo "ERROR: cannot write to existing purge directory - check ownership and permissions::"
-            ls -ld "${purgedir}"
-            exit 1
+        elif [[ ! -d "${purgedir}" || -L "${purgedir}" ]]; then
+            refuse "${item}" "cannot create ${purgedir}"
         fi
-
-        # we have a usable purgedir - save its existence for future cleanup
-        # append if not in list
-        # grep:
-        #     -F: fixed string match (not regex),
-        #     -x: match the whole line,
-        #     -q: quiet, no output — just returns 0 or 1.
-        grep -Fxq "${purgedir}" "${KNOWN_PURGEDIRS}" 2>/dev/null || echo "${purgedir}" >> "${KNOWN_PURGEDIRS}"
     fi
+
+    # exists but not writable - error
+    if [[ ! -w "${purgedir}" ]]; then
+        echo "ERROR: cannot write to existing purge directory - check ownership and permissions::"
+        ls -ld "${purgedir}"
+        exit 1
+    fi
+
+    # we have a usable purgedir - save its existence for future cleanup
+    # append if not in list
+    # grep:
+    #     -F: fixed string match (not regex),
+    #     -x: match the whole line,
+    #     -q: quiet, no output — just returns 0 or 1.
+    grep -Fxq "${purgedir}" "${KNOWN_PURGEDIRS}" 2>/dev/null || echo "${purgedir}" >> "${KNOWN_PURGEDIRS}"
 }
 
 
@@ -306,6 +376,11 @@ stash_items()
         if [[ ${#} -eq 0 ]]; then
             return 0
         fi
+
+        # refuse before touching anything, not partway through the list
+        for item in "$@"; do
+            [[ -L ${item} || -f ${item} ]] || find_purgedir "${item}"
+        done
 
         get_confirmation "\nAre you sure you want to purge\n$*\nFrom the filesystem (y/n)?"
 
@@ -335,7 +410,7 @@ stash_items()
                 message="Moving '${item}' into '${item_tmpdir}' for deferred removal"
                 verbose_echo "  --> ${message}"
                 mv -- "${item}" "${item_tmpdir}"
-                log_msg "${message}"
+                log_msg "${message} (purge directory chosen: walk ${walk_stop})"
                 echo "${message}" > "${item_tmpdir}/stash.log"
 
                 # error handling
