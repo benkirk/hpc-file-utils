@@ -156,8 +156,8 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
 - **glade_hsm2 off and on GLADE.** The shell tests (`hpc_file_utils/hsm/tests/glade_hsm2_*_test.sh`)
   need GNU `find`, so on macOS the parity test skips, but CI's Ubuntu job runs both: they are
   not GLADE-only. What only GLADE runs is `hpc_file_utils/hsm/tests/test_gpfs_site.py` (real
-  libgpfs, read-only): run it on a login node for any change to `gpfs.py`, `classify.py` or
-  what they import. Use a plain copy of the exact head in its own scratch directory (`git
+  libgpfs, read-only): run it on a login node for any change to `hpc_file_utils/hsm/gpfs.py`,
+  `hpc_file_utils/hsm/classify.py` or what they import. Use a plain copy of the exact head in its own scratch directory (`git
   archive <head> | ssh derecho tar -x -C <dir>`; never `hfu-review` or `hfu-test`) and no
   environment build: the personal install's Python with `PYTHONPATH=<copy>`, `pytest -m site`
   (check that the modules import from the copy). The shell tests run the same way, with
