@@ -153,11 +153,15 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
     COLD_STORAGE dir; files and dirs) as well as one each: the order of the notes is output
     too. Sweep 1 captured one warm target per command and missed a reorder the #43 review
     found.
-- **The glade_hsm2 shell tests** (`hpc_file_utils/hsm/tests/glade_hsm2_*_test.sh`) need GNU
-  `find` for their bash-side checks, so on macOS the parity test skips. On Derecho a login
-  node runs them from a plain copy of the branch in its own scratch directory (never
-  `hfu-review` or `hfu-test`), with no environment build: the hsm package needs only the
-  standard library, so `PYTHONPATH=<copy> HFU_PYTHON=python3 bash <test>` will do.
+- **glade_hsm2 off and on GLADE.** The shell tests (`hpc_file_utils/hsm/tests/glade_hsm2_*_test.sh`)
+  need GNU `find`, so on macOS the parity test skips, but CI's Ubuntu job runs both: they are
+  not GLADE-only. What only GLADE runs is `hpc_file_utils/hsm/tests/test_gpfs_site.py` (real
+  libgpfs, read-only): run it on a login node for any change to `gpfs.py`, `classify.py` or
+  what they import. Use a plain copy of the exact head in its own scratch directory (`git
+  archive <head> | ssh derecho tar -x -C <dir>`; never `hfu-review` or `hfu-test`) and no
+  environment build: the personal install's Python with `PYTHONPATH=<copy>`, `pytest -m site`
+  (check that the modules import from the copy). The shell tests run the same way, with
+  `HFU_PYTHON=python3` (the hsm package needs only the standard library).
 - **A change under `hpc_file_utils/walk/`** gets `make test-pbs` on Derecho before the PR, as
   the `pr-review` skill's step 1 runs it; a change to the Manager also gets the race test.
 - **A lift that reaches a hot loop** (`entries()`, `process_batch()`, `count()`) adds a call
