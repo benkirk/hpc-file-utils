@@ -158,7 +158,8 @@ the clear, so it holds them. Measured on a Derecho login node (4,000 files, 2 ru
 |---|--:|--:|--:|--:|--:|
 | seconds | 6.7, 6.9 | 4.9, 4.1 | 2.6, 2.2 | 1.50, 1.45 | 0.96, 0.94 |
 | per million files | 28 min | 19 min | 10 min | 6 min | 4 min |
- The service's own `-E` reads back as nothing a user can see
+
+The service's own `-E` reads back as nothing a user can see
 (`mmlsattr`, the expiration-time `gpfs_fcntl` getter), but the 2026-11-29 weekly run left
 files with a user's `-E <now>` out of its re-lock lists, as it does for the service's.
 

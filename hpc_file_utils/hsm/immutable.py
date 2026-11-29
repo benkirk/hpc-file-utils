@@ -117,7 +117,9 @@ def clear_immutable(paths, ts, on_failed, gpfs=None, mmchattr=None, run=subproce
 
     The first batch runs alone; then up to jobs batches run at once (default
     GLADE_HSM_CLEAR_JOBS), with at most 2 x jobs queued, so paths are never all in memory.
-    on_failed and progress are called from the calling thread only.
+    on_failed and progress are called from the calling thread only; gpfs is called from the
+    worker threads, so it must be thread-safe (load_gpfs()'s ThreadLocalGpfs, not a bare
+    GpfsStat, which owns one result buffer).
 
     ts is the expiration time in the service's format (requests.timestamp()). Every path not
     cleared is passed to on_failed(list) a batch at a time, for the caller to list for the
