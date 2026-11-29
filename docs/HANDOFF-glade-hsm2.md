@@ -322,6 +322,10 @@ Build it as its own subcommand, `glade_hsm2 remove`, in its own PR.
 ## Safety rules for the session doing this
 - **Never write to the real request directory in tests or experiments.** Always point
   `log_dir` at scratch.
+- **A scratch `log_dir` does not make a recall harmless** (since Phase 3): answered `y`, or
+  with `-f`, recall runs the real `mmchattr` on every immutable file you can write. Add
+  `GLADE_HSM_LOCAL_IMMUTABLE=0` (or `--no-local-immutable`), except when the clear itself is
+  under test on our own test tree, with the user's OK.
 - **Real tape recalls only with the user's explicit OK.**
 - **Don't create `COLD_STORAGE*` directories on csfs1** (`/glade/campaign`, `/glade/work`)
   outside the existing test areas: the weekly policy makes their contents immutable.
@@ -333,8 +337,9 @@ Build it as its own subcommand, `glade_hsm2 remove`, in its own PR.
 ## Verification (per phase)
 - `make test` locally or in CI. Unit and parity tests run anywhere; GPFS-only paths skip off
   GLADE.
-- On Derecho or Casper: `log_dir=<scratch> glade_hsm2 status|inspect|recall …` on
-  `cisl/csg/hsm_data` and a few `cs-usage`-listed COLD_STORAGE dirs, compared with bash
-  `glade_hsm`.
+- On Derecho or Casper: `log_dir=<scratch> GLADE_HSM_LOCAL_IMMUTABLE=0 glade_hsm2
+  status|inspect|recall …` on `cisl/csg/hsm_data` and a few `cs-usage`-listed COLD_STORAGE
+  dirs, compared with bash `glade_hsm` (the setting keeps recall from making files writable;
+  see the safety rules).
 - Timing with `dev/hsm_scan_threads_bench.py`, compared with `glade_hsm2 inspect`.
 - `HFU_SITE_WRITE_TESTS=1 pytest -n 0 -s tools/glade_hsm/tests` for the site tests.

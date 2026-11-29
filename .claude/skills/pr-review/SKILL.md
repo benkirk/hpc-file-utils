@@ -265,11 +265,15 @@ scratch:
 
 ```sh
 ssh derecho "cd $copy && mkdir -p logs/requests && export log_dir=$copy/logs/requests \
-  && source etc/config_env.sh && python -m pytest -m site <test paths> && bash <parity script>"
+  GLADE_HSM_LOCAL_IMMUTABLE=0 && source etc/config_env.sh && python -m pytest -m site <test paths> && bash <parity script>"
 ```
 
 `log_dir` points at scratch for the whole command, whatever the tests set themselves, and
-the report says whether it was empty afterwards. Keep pytest's options as `pyproject.toml`
+the report says whether it was empty afterwards. A scratch `log_dir` alone no longer keeps a
+recall from changing campaign files: answered `y`, or with `-f`, glade_hsm2 recall runs the
+real `mmchattr` on every immutable file the runner can write, so
+`GLADE_HSM_LOCAL_IMMUTABLE=0` stays set, unless the clear itself is under test on our own
+test tree and the user has said yes to it. Keep pytest's options as `pyproject.toml`
 has them. Until the copy has its environment, `hfu-test/conda-env-derecho/bin/python -m
 pytest`, run from the copy, imports the copy (print `hpc_file_utils.__file__` to see): good
 for tests that launch no console script, and it is what the first such run used.

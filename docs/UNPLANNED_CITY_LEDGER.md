@@ -41,8 +41,7 @@ the second is what the review of #38 noted and left.
 - `shell`: `tools/glade_hsm/common.sh` and `tools/glade_purge/common.sh` share `err_report`
   (12 lines), and `get_confirmation` has drifted between `common.sh` and `glade_purge`.
 - `docs`: `GLADE_HSM_PER_FILE` and `GLADE_HSM_RECALL_FILE_LIST` are named only in the bash
-  scanner's docstring; `GLADE_HSM_LOCAL_IMMUTABLE` is planned in the hand-off and read nowhere
-  yet.
+  scanner's docstring.
 - `docs`: `docs/HANDOFF-parser.md` cites no PR of this repository, so `handoffs-stale` can
   never call it finished: it retires when the parser in the other repository has landed.
 - `tests`: `find`, `Entry` and `Scan` are each defined in two or three walk test modules;
