@@ -20,7 +20,6 @@ MMLSATTR="${MMLSATTR:-/usr/lpp/mmfs/bin/mmlsattr}"
 
 purgedir="INVALID"
 
-find_cmd="lfs find"
 PURGELIST_DIRS=()
 PURGELIST_FILES=()
 
@@ -464,7 +463,10 @@ update_known_purgedirs()
 
 
 #----------------------------------------------------------------------------
-# remove an individual directory
+# remove an individual directory; returns 1 if any of it is left.
+#  no step may end the run: a file that cannot be removed, a missing 'lfs', or
+#  parallel rmdir batches racing each other leave work for 'rm -rf' to finish,
+#  and the caller goes on to the next directory.
 #----------------------------------------------------------------------------
 purge_subdir()
 {
@@ -487,18 +489,33 @@ purge_subdir()
 
     log_msg "Purging '${my_subdir}'"
 
-    # ${find_cmd} any regular files, symlinks, etc...
-    ${find_cmd} "${my_subdir}" ! -type d -print0 2>/dev/null | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rm -f
+    # 'lfs find' on Lustre, where it is faster; plain find everywhere else
+    local find_cmd=(find)
+    if command -v lfs >/dev/null 2>&1 \
+            && [[ "lustre" == "$(stat -f -c %T -- "${my_subdir}" 2>/dev/null)" ]]; then
+        find_cmd=(lfs find)
+    fi
+
+    # any regular files, symlinks, etc...
+    "${find_cmd[@]}" "${my_subdir}" ! -type d -print0 2>/dev/null \
+        | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rm -f || true
 
     # remove empty directories
-    find "${my_subdir}" -depth -type d -print0 2>/dev/null | xargs 2>/dev/null --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir
-    #find ${my_subdir} -type d -empty -print0 | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir
+    find "${my_subdir}" -depth -type d -print0 2>/dev/null \
+        | xargs --max-args=${maxargs} -r -0 -P ${n_concurrent} /bin/rmdir 2>/dev/null || true
 
     # rm -rf last resort, if it still exists
     if [[ -d "${my_subdir}" ]]; then
         verbose_echo "falling back to rm -rf ${my_subdir}"
-        /bin/rm -vrf -- "${my_subdir}"
+        /bin/rm -rf -- "${my_subdir}" || true
     fi
+
+    if [[ -e "${my_subdir}" ]]; then
+        echo "WARNING: could not remove all of ${my_subdir}" >&2
+        log_msg "Could not remove all of '${my_subdir}'"
+        return 1
+    fi
+    return 0
 }
 
 
@@ -516,6 +533,7 @@ purge_directories()
         [[ -s "${KNOWN_PURGEDIRS}" ]] || return 0
 
         # ... commands executed under lock ...
+        local leftovers=0
         get_confirmation  "\nAre you sure you want to purge items in\n$(tr '\n' ' ' < "${KNOWN_PURGEDIRS}")\nFrom the filesystem (y/n)?"
 
         while IFS= read -r purgedir; do
@@ -525,12 +543,16 @@ purge_directories()
             # be sure purgedir is available, and usable, so
             # we don't remove stuff in the wrong place!!
             [[ -d "${purgedir}" ]] || continue
-            (cd "${purgedir}" && pwd >/dev/null 2>&1) || { echo "cannot cd into ${purgedir}!" ; exit 1; }
+            if ! (cd "${purgedir}" && pwd >/dev/null 2>&1); then
+                echo "WARNING: cannot cd into ${purgedir}, skipping it" >&2
+                leftovers=1
+                continue
+            fi
 
             # loop over top-level subdirectories from purgedir
             while read -r -d '' subdir; do
 
-                purge_subdir "${subdir}"
+                purge_subdir "${subdir}" || leftovers=1
 
             done < <(find "${purgedir}" -maxdepth 1 -mindepth 1 -type d -name "${USER}-purge-*"  -print0)
             # end loop on subdirectories
@@ -540,6 +562,10 @@ purge_directories()
 
         update_known_purgedirs
 
+        if [[ 0 -ne ${leftovers} ]]; then
+            echo "Done, but some stashed items are left (see the warnings above)." >&2
+            exit 1
+        fi
         verbose_echo "Done."
 
     ) 9>"${lockfile}"
