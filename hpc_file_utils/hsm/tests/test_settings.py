@@ -54,6 +54,8 @@ def test_the_block_size_is_read_when_used_not_at_import(monkeypatch, tmp_path):
     with open(f, "wb") as out:
         out.write(b"x")
         out.truncate(MiB)
+        out.flush()
+        os.fsync(out.fileno())      # Lustre reports st_blocks late otherwise (helpers.real)
     blocks = os.lstat(f).st_blocks
     assert 0 < blocks * 4096 < MiB, "needs a filesystem with sparse files"
     for bs in (512, 4096):
