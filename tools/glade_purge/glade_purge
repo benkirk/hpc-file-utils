@@ -59,6 +59,8 @@ options
     -v|--verbose   verbose
     -q|--quiet     quiet
     --clean        removes stashed items
+    --where        print the purge directory each directory would be moved
+                   to, and why the search stopped there; changes nothing
 EOF
 }
 
@@ -73,6 +75,7 @@ process_command_line()
     CONFIRM=YES
     VERBOSE=YES
     SPAWN_PURGE=NO
+    WHERE=NO
     PURGELIST_DIRS=()
     PURGELIST_FILES=()
 
@@ -105,6 +108,10 @@ process_command_line()
                 ;;
             --clean)
                 SPAWN_PURGE=YES
+                shift # past argument
+                ;;
+            --where)
+                WHERE=YES
                 shift # past argument
                 ;;
             "-"*)
@@ -267,12 +274,12 @@ find_purgedir()
 
     # the parent is writable and on the same key: the lowest candidate
     local top="${parent}" dir="${parent}" up
-    walk_stop="reached /"
+    walk_stop="it reached /"
     while [[ "/" != "${dir}" ]]; do
         up=$(dirname "${dir}")
         [[ "/" != "${up}" ]] || break
         if [[ "$(fs_key "${up}")" != "${key}" ]]; then
-            walk_stop="fileset or filesystem boundary at ${dir}"
+            walk_stop="the directory above ${dir} is on another fileset or filesystem"
             break
         fi
         [[ -w "${up}" ]] && top="${up}"
@@ -411,7 +418,7 @@ stash_items()
                     /bin/rmdir -- "${item_tmpdir}" 2>/dev/null || true
                     refuse "${item}" "cannot rename it into ${purgedir}: ${err}"
                 fi
-                log_msg "${message} (purge directory chosen: walk ${walk_stop})"
+                log_msg "${message} (the search for a purge directory stopped because ${walk_stop})"
                 echo "${message}" > "${item_tmpdir}/stash.log"
 
                 # error handling
@@ -574,9 +581,42 @@ purge_directories()
 
 
 #----------------------------------------------------------------------------
+# --where: for each item, print where it would go and why; create nothing.
+#  exits 1 if any item would be refused
+#----------------------------------------------------------------------------
+show_where()
+{
+    local item rc=0 state
+    for item in "$@"; do
+        if [[ -L ${item} || -f ${item} ]]; then
+            echo "${item}: a file or symlink, removed directly"
+            continue
+        fi
+        # find_purgedir exits on a refusal: run it in a subshell
+        if ! (
+            find_purgedir "${item}"
+            state="new"
+            [[ -d "${purgedir}" ]] && state="exists"
+            echo "${item} -> ${purgedir} (${state}; the search stopped because ${walk_stop})"
+        ); then
+            rc=1
+        fi
+    done
+    return ${rc}
+}
+
+
+
+#----------------------------------------------------------------------------
 # Main program follows
 #----------------------------------------------------------------------------
 process_command_line "$@"
+
+if [[ "YES" == "${WHERE}" ]]; then
+    where_rc=0
+    show_where "${PURGELIST_FILES[@]}" "${PURGELIST_DIRS[@]}" || where_rc=$?
+    exit ${where_rc}
+fi
 
 stash_items "${PURGELIST_FILES[@]}" "${PURGELIST_DIRS[@]}"
 [[ "YES" == "${SPAWN_PURGE}" ]] && purge_directories
