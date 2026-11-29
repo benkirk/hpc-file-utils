@@ -211,7 +211,26 @@ hpc_file_utils/hsm/
    - Parity: the same set of paths in `*.filelist`, and log files bash `status` still finds
      and reports.
    - Extend `glade_hsm_recall_test.sh`, or add a twin, for glade_hsm2.
-3. **Immutability fix.**
+3. **Immutability fix.** Built as the hybrid below (the Phase 3 PR); see
+   [hpc_file_utils/hsm/README.md](../hpc_file_utils/hsm/README.md), recall, and differences
+   21–25. **What the tests found** (2026-11-28/29):
+   - A user can set and clear immutability on any file they can write: through the owner,
+     group, ACL named-user or other write bit. It is refused for an owner without the write
+     bit and for a read-only group member or no access.
+   - `access(W_OK)` ignores immutability: it returns True on an immutable file. So the rule
+     is the owner write bit for our own files (no extra call) and `access()` for the others.
+     That matched all 7 rows of an ownership matrix.
+   - `GPFS_WINATTR_READONLY` tracks immutability exactly (200 of 200, set and cleared).
+   - Batched `mmchattr` costs ~2 ms per file at 200 per call, and 3–7 ms with one file per
+     call; the `gpfs_fcntl` setter costs about the same. In a batch it carries on past a
+     missing or refused file, exits 2 and names each failure on stderr.
+   - **A user's `-E` is recorded.** Nothing a user can read shows it: `GET_EXPIRATION_TIME`
+     reads -1, `mmlsattr -L` prints no expiration line, ctime does not change. But on
+     2026-11-28 `-E <now>` was set on two 100-file directories of the test tree, one with
+     each setter, and the 2026-11-29 weekly run left both out of its re-lock lists
+     (`list_immutable`, `set_immutable`). It selected all 4,800 files of the 48 control
+     directories. The local clear's 7-day window is therefore the service's, and the
+     hybrid is the default (user, 2026-11-29).
    - **First, with the user's OK,** test as a normal user on our own test data:
      `mmchattr -E <now> -i no` on a file in
      `/glade/campaign/cisl/csg/benkirk/hsm2_test/COLD_STORAGE/small_tree/` (benkirk-owned,
@@ -237,11 +256,11 @@ hpc_file_utils/hsm/
      files under the requested `COLD_STORAGE*` paths that are immutable (READONLY winattr).
      After confirmation:
      1. **Clear what we can.** Run `clear_immutable()` in batches of about 200 files per call,
-        but only on files we can write: `os.access(W_OK)`, or the owner and mode bits if the
-        first test shows that `access()` refuses immutable files. Skip the rest without trying.
+        but only on files we can write: the owner write bit for our own files,
+        `os.access(W_OK)` for the others (the test above). Skip the rest without trying.
         Always pass `-E <now>`, mirroring the service's `set_immutable.pl unset`, so the
         weekly policy's 7-day window starts now. Without it the next weekly run would make
-        the files immutable again at once.
+        the files immutable again (at that run, not at once).
      2. **Hand the rest to the service.** The `.filelist` gets the offline files plus every
         candidate not cleared: no write permission, or any `mmchattr` failure. The service
         clears those as root.
@@ -267,8 +286,9 @@ hpc_file_utils/hsm/
    - **Tests:**
      - unit tests with a fake `clear_immutable()`: all cleared, some failed, none possible;
      - assert the list contents in each mode;
-     - parity with bash now holds only in `--no-local-immutable` mode, and then only for the
-       offline subset. Document this.
+     - parity with bash holds for the offline subset only: bash's list is a subset of
+       glade_hsm2's, and the two are equal when every candidate was cleared here. Documented
+       in the README.
 4. **`migrate`:** guard rails, `os.rename`, migrate logs. Parity on moved paths and logs.
 5. **Deploy and docs.**
    - Add `glade_hsm2` to the `--help` check in `deploy/Makefile`.
