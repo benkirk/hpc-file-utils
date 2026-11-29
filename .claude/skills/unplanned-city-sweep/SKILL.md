@@ -144,19 +144,14 @@ Rank by value over cost. Mark anything that changes behavior. Then stop and let 
   goldens are the capture: a refactor leaves `HFU_UPDATE_GOLDEN=1` with no diff. For the
   other walk tools, run the tool from `main` and from the branch on one small tree and `diff`
   stdout and the per-rank files. For `glade_hsm2`, the parity test is the capture, plus
-  `status`, `inspect` and `recall -f` (text and `--json`) from `main` and from the branch on
-  one tmp tree (`GLADE_HSM_NO_GPFS=1`, `log_dir` and `GLADE_HSM_ROOTS` under it).
-  - Run each side from its own tree, not an environment: the editable install wins over
-    `PYTHONPATH` (so `PYTHONPATH=<main checkout>` quietly runs the branch twice), and another
-    checkout's environment imports whatever commit that checkout sits at. `git archive
-    origin/main hpc_file_utils | tar -x -C <tmp>`, then from inside each tree
-    `python -S -m hpc_file_utils.hsm ...` (no site: no editable install; the current
-    directory first on the path). Print each side's `hpc_file_utils.hsm.cli.__file__` before
-    trusting the diff.
-  - Give a command several targets of mixed kinds (a COLD_STORAGE dir, a warm dir, another
-    COLD_STORAGE dir; files and dirs) as well as one each: the order of the notes is output
-    too. Sweep 1 captured one warm target per command and missed a reorder the #43 review
-    found.
+  `tests/tools/hsm2_capture.sh`: `status`, `inspect` and `recall -f` (text, `--json`, mixed
+  target lists, one unbuffered run with both streams together, the command line's error
+  paths) on a fresh tmp tree, normalised, so that two captures of unchanged output diff clean.
+  Run it on each side's own tree, never through an environment (the editable install wins
+  over `PYTHONPATH`, and another checkout's environment imports whatever commit it sits at):
+  `git archive origin/main hpc_file_utils | tar -x -C <tmp>`, capture `<tmp>` and `.`, check
+  the first line of each (the `cli.py` it imported), then `diff -r`. Add a case to the script
+  when a change needs one the script lacks.
 - **glade_hsm2 off and on GLADE.** The shell tests (`hpc_file_utils/hsm/tests/glade_hsm2_*_test.sh`)
   need GNU `find`, so on macOS the parity test skips, but CI's Ubuntu job runs both: they are
   not GLADE-only. What only GLADE runs is `hpc_file_utils/hsm/tests/test_gpfs_site.py` (real
