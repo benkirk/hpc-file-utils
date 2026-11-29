@@ -310,33 +310,28 @@ get_purgedir()
     # create purgedir if needed
     if [[ ! -d "${purgedir}" ]]; then
 
-        # defult permissions for new .PURGE/ directories -
-        # (make group writable on campaign, but don't be tricked by
-        # '/glade/campaign/work/'  - same as /glade/work)
-        local newdir_mode="u=rwx,g=rx,o=rx"
-        local set_sticky_bit=0
-        local set_setgid=0
-
-        case "${item}" in
-            "/glade/campaign/work/"*) ;;
-            "/gpfs/csfs1/work/"*) ;;
-            "/glade/campaign/"*) ;& # <-- Fallthrough
-            "/gpfs/csfs1/"*)
-                newdir_mode="u=rwx,g=rwx,o=rx"
-                set_sticky_bit=1
-                set_setgid=1
-                ;;
-        esac
+        # a new .PURGE/ is as shared as the directory it is made in: whoever
+        # could create it there can use it. When shared, setgid keeps the group,
+        # and the sticky bit stops users removing each other's stashes.
+        # (a directory writable only through an ACL is not seen as shared)
+        local top="${purgedir%/.PURGE}"
+        [[ -n "${top}" ]] || top="/"
+        local top_mode newdir_mode="u=rwx,g=rx,o=rx" shared=0
+        top_mode=$(stat -c %a -- "${top}")
+        top_mode=$(( 8#${top_mode} ))
+        if (( top_mode & 8#020 )); then
+            newdir_mode="u=rwx,g=rwx,o=rx"; shared=1
+        fi
+        if (( top_mode & 8#002 )); then
+            newdir_mode="${newdir_mode%,o=rx},o=rwx"; shared=1
+        fi
 
         # no 'mkdir -p': if another user creates it first, use theirs, and
         # leave its mode to its owner
         if mkdir --mode="${newdir_mode}" -- "${purgedir}" 2>/dev/null; then
             verbose_echo "Creating new purge directory: ${purgedir}"
-            if [[ 1 -eq ${set_sticky_bit} ]]; then
-                chmod +t "${purgedir}"
-            fi
-            if [[ 1 -eq ${set_setgid} ]]; then
-                chmod g+s "${purgedir}"
+            if [[ 1 -eq ${shared} ]]; then
+                chmod g+s,+t "${purgedir}"
             fi
 
             # only log now - if successful
