@@ -25,7 +25,7 @@ merged) with the pull request that added this ledger.
 | sweep | date | at | private-imports: helpers (by design) | dup-functions: groups (by design) | py-dup-names: names (by design) | dup-constants: names (by design) | helper-bypass: sites (by design) | test-helpers: names (definitions) | shell-dup: runs (repeated lines) | shell-funcs: names (drifted) | twin-facts: drifted (homes not found) | tool-lists: lists (with a gap) | env-vars: names (by design) | handoffs-stale: hand-offs (to retire) | docs-map: files (by design) |
 |:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|
 | 0 | 2026-11-28 | 61eefb8 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 2 (2) | 13 (28) | 4 (53) | 9 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
-| 1 | 2026-11-28 | 522fe81 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 4 (4) | 14 (30) | 4 (53) | 11 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
+| 1 | 2026-11-28 | f600c09 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 4 (4) | 14 (30) | 4 (53) | 11 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
 
 ## Untriaged
 
@@ -53,7 +53,9 @@ Seen by sweep 1 outside its window:
 - `tests`: on CI's Ubuntu runner (4 ranks, `--oversubscribe`) the walk tests that assert work
   reaches every rank fail now and then: `test_load_balance.py::test_every_rank_gets_work_through_sharing`
   and `test_batches.py::test_walkstat_stats_a_big_directory_on_every_rank` each failed one
-  attempt of #43 (2026-11-28) and passed on a rerun.
+  attempt of #43 (2026-11-28) and passed on a rerun. The second and
+  `test_walkfind.py::test_walkfind_on_a_wide_directory_shares_its_batches` also failed a local
+  `make test` on a loaded laptop (load average 42) and passed alone, three times of three.
 
 ## Entries
 
