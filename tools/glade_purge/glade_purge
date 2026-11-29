@@ -405,11 +405,18 @@ stash_items()
             # (will not change permissions of contents)
             setfacl -m u:csgteam:rX "${item_tmpdir}" 2>/dev/null || true
 
-            # move the requested directory into a new directory under purgedir, with logging
+            # move the requested directory into a new directory under purgedir, with logging.
+            # rename(2) itself, not 'mv': mv copies and deletes when a rename crosses
+            # a fileset or filesystem, and a purge must never copy
             if [[ -w "${item_tmpdir}" ]] ; then
                 message="Moving '${item}' into '${item_tmpdir}' for deferred removal"
                 verbose_echo "  --> ${message}"
-                mv -- "${item}" "${item_tmpdir}"
+                local err
+                if ! err=$(perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' -- \
+                               "${item}" "${item_tmpdir}/${item##*/}" 2>&1); then
+                    /bin/rmdir -- "${item_tmpdir}" 2>/dev/null || true
+                    refuse "${item}" "cannot rename it into ${purgedir}: ${err}"
+                fi
                 log_msg "${message} (purge directory chosen: walk ${walk_stop})"
                 echo "${message}" > "${item_tmpdir}/stash.log"
 
