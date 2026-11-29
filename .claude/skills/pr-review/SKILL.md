@@ -194,15 +194,16 @@ when the code under it changes. Give every run a time limit (`timeout 60 ...`): 
 that waits on a child can wait for ever. The report says which finding rests on one, with its
 numbers.
 
-**A before-and-after capture, or a timing, is an experiment too.** For `glade_hsm2`, use the
-capture recipe in `.claude/skills/unplanned-city-sweep/SKILL.md` (step 6): each side run from
-its own tree with `python -S`, and the imported `cli.__file__` printed for each side before
-the diff is trusted. Add one unbuffered run with the two streams together
-(`python -S -u ... 2>&1`) on a mixed target list: stdout and stderr captured apart, or stdout
-left to buffer, cannot show a change of order between them. Write the loop as a bash script in
-the scratchpad: the session's shell may be zsh, which passes `"recall -f"` in a variable as
-one word. A timing comparison runs the two sides turn about, round by round, on a warm cache,
-and reports the medians and the number of rounds.
+**A before-and-after capture, or a timing, is an experiment too.** For `glade_hsm2`, run
+`tests/tools/hsm2_capture.sh` on a `git archive` of `origin/main` and on the review worktree,
+check the first line of each (the `cli.py` it imported), and `diff -r` the two
+(`.claude/skills/unplanned-city-sweep/SKILL.md`, step 6, has the commands). Its two `.both`
+files are the unbuffered runs with stdout and stderr together: streams captured apart cannot
+show a change of order between them. A case the script lacks is added to the script, not
+written beside it. A capture of another tool is a bash script in the scratchpad: the session's
+shell may be zsh, which passes `"recall -f"` in a variable as one word. A timing comparison
+runs the two sides turn about, round by round, on a warm cache, and reports the medians and
+the number of rounds.
 
 ## 4. Verify the tests prove the claim
 
