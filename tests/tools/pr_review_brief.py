@@ -39,6 +39,8 @@ COMMENT_LINES = 6         # lines of each PR comment the brief shows
 ROOT = Path(__file__).resolve().parents[2]
 SWEEP_LEDGER = "docs/UNPLANNED_CITY_LEDGER.md"   # its Untriaged list: leads a PR may close
 REVIEW_BRANCH = "refs/heads/review-"             # what pr-review's step 6 leaves a worktree on
+INSTRUCTION_PREFIXES = (".claude/", "CLAUDE.md")   # what a later session will follow, not read
+OWN_PATHS = (".claude/skills", "tests/tools/pr_review_brief.py")   # the skills and this brief
 # One fact kept on both sides (thresholds, GPFS bits, default paths, the request format): a
 # change to one side is read against the other's files.
 TWIN_SIDES = (
@@ -90,7 +92,7 @@ READING = (
      ("README.md",)),
     (("tests/", WALK + "tests/", HSM + "tests/", "sync/tests/", BASH_HSM + "tests/",
       "tools/glade_purge/tests/"),
-     "Environment and tests: `make test` is passing; the two timing tests; goldens", ()),
+     "Environment and tests: `make test` is passing; the timing tests; goldens", ()),
     (("docs/", "README.md", "CLAUDE.md", ".claude/skills/"),
      "Docs: docs/README.md is the map; history is not rewritten", ("docs/README.md",)),
 )
@@ -155,6 +157,14 @@ def review_worktree(porcelain):
         if any(ln == "detached" or ln.startswith("branch " + REVIEW_BRANCH) for ln in lines):
             return lines[0][len("worktree "):], True
     return (paths[0] + "-review" if paths else "<dir>"), False
+
+
+def commits_behind(base="origin/main"):
+    """How many commits on *base* that change the skills or this brief this checkout lacks:
+    a session loads its skills from the checkout it started in, so a checkout on an older
+    branch reviews by an older skill and brief. 0 when git cannot say."""
+    out = _run(["git", "-C", str(ROOT), "rev-list", "--count", "HEAD.." + base, "--", *OWN_PATHS])
+    return int(out.strip()) if out and out.strip().isdigit() else 0
 
 
 def ledger_leads(changed, text):
@@ -244,6 +254,7 @@ def pr_brief(number):
         _run(["git", "fetch", "-q", "origin", pr["headRefName"], pr["baseRefName"]])
         brief["diff"] = "origin/%s...%s" % (pr["baseRefName"], pr["head"] or
                                              "origin/" + pr["headRefName"])
+    brief["behind"] = commits_behind()   # after the fetch above
     return brief
 
 
@@ -272,6 +283,7 @@ def assemble(brief, index=None, ledger=None):
     brief["skills"] = skills_for_paths(changed)
     brief["twins"] = twins_for_paths(changed)
     brief["protocol"] = [p for p in changed if p.startswith(PROTOCOL_PREFIXES)]
+    brief["instructions"] = [p for p in changed if p.startswith(INSTRUCTION_PREFIXES)]
     installed = [p for p in changed if p.startswith(DEPLOYED_PREFIXES) and not _under_tests(p)]
     brief["deployed"] = [p for p in installed if not p.startswith(tuple(NOT_EXPOSED))]
     brief["not_exposed"] = sorted({NOT_EXPOSED[k] for p in installed for k in NOT_EXPOSED
@@ -302,6 +314,10 @@ def report(brief, out=None):
             pr["headRefName"], pr["baseRefName"], pr["additions"], pr["deletions"],
             len(pr["commits"]), pr["url"]))
         say("  git diff %s" % brief["diff"])
+        if brief.get("behind"):
+            say("  STALE: this checkout lacks %d commits of origin/main that change the skills"
+                " or this brief;\n         run the brief, and read the skill, from the review"
+                " worktree at origin/main" % brief["behind"])
         if pr.get("head") and pr["state"].lower() == "open":
             tree = brief.get("worktree") or {"path": "<dir>", "exists": False}
             if tree["exists"]:
@@ -370,6 +386,10 @@ def report(brief, out=None):
     if brief["deployed"]:
         say("\nDeploy: the shared install runs %d of these paths; say whether csgteam's"
             " `make update` is due on both hosts (deploy/README.md)." % len(brief["deployed"]))
+    if brief["instructions"]:
+        say("\nInstructions: %d of these paths are a skill or CLAUDE.md; read each changed"
+            " recipe as a later\n  session will run it (pr-review, section 3). CLAUDE.md is"
+            " the user's to change." % len(brief["instructions"]))
     for why in brief["not_exposed"]:
         say("\nDeploy: installed but not exposed yet (%s); no update is due for it." % why)
     led = brief["ledger"]

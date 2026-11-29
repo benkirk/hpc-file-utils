@@ -367,8 +367,13 @@ def test_ledger_row_has_a_cell_per_detector_with_both_numbers_named(monkeypatch,
     monkeypatch.chdir(REPO)
     assert inv.main(["--ledger-row", "1"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == head
+    assert inv.main(["--ledger-row", "1", "--at", "#45"]) == 0
+    row = capsys.readouterr().out.splitlines()[2]
+    assert row.startswith("| 1 | ") and row.split(" | ")[2] == "#45"        # sweep, date, at
     with pytest.raises(SystemExit):
         inv.main(["--ledger-row", "1", "--area", "py"])
+    with pytest.raises(SystemExit):
+        inv.main(["--at", "#45"])
 
 
 def test_without_git_the_tree_is_walked_and_the_handoffs_are_skipped(monkeypatch, capsys):
@@ -541,6 +546,21 @@ def test_a_small_change_or_a_merged_pr_gets_no_worktree_advice(capsys, tmp_path)
     brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
     out = capsys.readouterr().out
     assert "worktree" not in out and "mostly new" not in out and "Comments" not in out
+
+
+def test_the_brief_flags_a_stale_checkout_and_an_edit_to_a_skill_or_claude_md(capsys, tmp_path):
+    made = _a_pr(files=[{"path": ".claude/skills/pr-review/SKILL.md", "additions": 3, "deletions": 1},
+                        {"path": "CLAUDE.md", "additions": 1, "deletions": 1},
+                        {"path": "docs/README.md", "additions": 1, "deletions": 0}])
+    made["behind"] = 3
+    brief.report(brief.assemble(made, index=tmp_path / "absent.md"))
+    out = capsys.readouterr().out
+    assert "STALE: this checkout lacks 3 commits of origin/main" in out
+    assert "Instructions: 2 of these paths are a skill or CLAUDE.md" in out
+    brief.report(brief.assemble(_a_pr(), index=tmp_path / "absent.md"))   # neither applies
+    out = capsys.readouterr().out
+    assert "STALE" not in out and "Instructions:" not in out
+    assert brief.commits_behind("no-such-ref") == 0
 
 
 def test_a_failed_check_and_a_rerun_say_how_to_read_them(capsys, tmp_path):

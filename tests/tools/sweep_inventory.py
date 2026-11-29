@@ -9,7 +9,7 @@ line per detector is what one sweep compares with the last (docs/UNPLANNED_CITY_
     tests/tools/sweep_inventory.py --since cf5b987 --top 30       # changed since, to the tree
     tests/tools/sweep_inventory.py --since cf5b987..e08bd63       # a window that ends earlier
     tests/tools/sweep_inventory.py --json > inventory.json
-    tests/tools/sweep_inventory.py --ledger-row 1             # the ledger's metrics row
+    tests/tools/sweep_inventory.py --ledger-row 1 --at '#45'  # the ledger's metrics row
 
 It reads the files git tracks, so an untracked hand-off or a conda environment is never read.
 Standard library only, and pytest does not collect it (tests/test_sweep_inventory.py loads it by
@@ -893,15 +893,20 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="print the full result as JSON")
     ap.add_argument("--ledger-row", metavar="SWEEP",
                     help="print the ledger's metrics header and this sweep's row: whole tree only")
+    ap.add_argument("--at", metavar="REF",
+                    help="the row's `at`: the pull request that carries the row ('#N', whose "
+                         "squash commit on main is the tree read); default HEAD's short hash")
     args = ap.parse_args(argv)
     if args.ledger_row and (args.area or args.since):
         ap.error("--ledger-row is a whole-tree run: no --area, no --since")
+    if args.at and not args.ledger_row:
+        ap.error("--at goes with --ledger-row")
     detectors = AREAS[args.area] if args.area else tuple(d for ds in AREAS.values() for d in ds)
     result = run(detectors, changed_since(args.since) if args.since else None)
     if args.ledger_row:
-        head = (_git_lines("rev-parse", "--short", "HEAD") or ["?"])[0]
+        at = args.at or (_git_lines("rev-parse", "--short", "HEAD") or ["?"])[0]
         print("\n".join(ledger_row(result, args.ledger_row, datetime.date.today().isoformat(),
-                                   head)))
+                                   at)))
     elif args.json:
         print(json.dumps(result, indent=2))
     else:

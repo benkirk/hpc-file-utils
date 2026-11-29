@@ -32,6 +32,14 @@ by SHA, not by branch. One review worktree is kept beside the checkout and re-pi
 review, because its environment takes minutes to build (step 6): the brief prints the command
 for the one it finds, or the `git worktree add --detach` that makes the first.
 
+**Run the brief, and read this skill, at `origin/main`.** A session loads its skills from the
+checkout it starts in. When that checkout sits on an older branch, the skill in context and
+the brief on disk are older too, and nothing says so: the reviews of #43 to #45 ran a skill
+and a brief from before #41 this way. The brief prints a `STALE` line when its checkout lacks
+commits of `origin/main` that change the skills or the brief. Then detach the review worktree
+at `origin/main`, run the brief from there, and Read `.claude/skills/pr-review/SKILL.md` and
+`.claude/skills/unplanned-city-sweep/SKILL.md` there before going on.
+
 Then, before reading any code:
 
 - **Read what the brief lists.** Each row names a `CLAUDE.md` section and the documents that
@@ -47,6 +55,9 @@ Then, before reading any code:
   and its lift, twin and propagate passes answer the standing question, "will this be
   repeated?".
 - **When it prints a `Twins:` line,** open the other side's files it names beside the diff.
+- **When it prints an `Instructions:` line,** the PR edits a skill or `CLAUDE.md`: text a
+  later session will follow, not read. Trace each changed recipe (step 3). An edit to
+  `CLAUDE.md` is the user's to make: the report says so, whoever wrote it.
 - **When it prints a `Derecho:` line, submit the test job now,** without asking, so it has
   finished by the time the report is written. The review has its own copy on Derecho
   scratch: a plain tree, not a clone, that mirrors the head under review and keeps its own
@@ -92,7 +103,9 @@ it, not front to back. Use absolute paths: a `cd` inside a command can move the 
 
 **If the head moves during the review**, `git fetch` and diff `<reviewed head>..<new head>`:
 run step 3 on that delta only, and say in the report and the comment which head was reviewed.
-A re-check after the owner's fixes is the same thing.
+A re-check after the owner's fixes is the same thing. A fix that is an edit to the PR body
+moves no head: re-read it (`gh pr view N --json body,comments`), and it still gets the short
+reply of step 7.
 
 ## 3. Trace where a gap hides
 
@@ -151,6 +164,24 @@ Trace each one that applies, and say which did not.
   shows those that name a changed path. Read the whole list, and the open sections of the
   hand-offs the brief names: a lead the PR closes is edited in the PR, and it is a finding
   when it is not.
+- **Moved code.** "Moved as is" is one check: the lines the diff removes from the old file,
+  as a set, against the files they moved to.
+
+  ```sh
+  git diff <span> -- <old file> | grep '^-' | grep -v '^---' | sed 's/^-//' > removed.txt
+  cat <new files> > moved-to.txt; grep -vxFf moved-to.txt removed.txt   # dropped or reworded
+  ```
+
+  A line set does not prove order: read the block once in its new home, and grep every
+  importer of a name that moved.
+- **Skill and `CLAUDE.md` edits.** A recipe is code a later session runs with no test. For
+  each changed command, ask what it runs when followed to the letter: from which directory,
+  with which interpreter, at which commit. Try it when that is cheap. (#45's first capture
+  recipe named the review worktree's Python, which imports whatever commit that worktree
+  sits at.)
+- **Claims made for the user.** "The user decided", "the user keeps that", "agreed": a
+  tracked document that records a decision as the user's is a finding *for the user* and one
+  option of the question, unless this session saw the user say it.
 - **The PR body's own claims.** "No change in output", "the same counts as bash", "nothing
   else reads it": each is one check, and the review says which held. Read its "Not verified"
   section as a list of what this review could close.
@@ -162,6 +193,17 @@ the experiment's own, and a stand-in for an interface (a fake `scandir`) is chec
 when the code under it changes. Give every run a time limit (`timeout 60 ...`): a harness
 that waits on a child can wait for ever. The report says which finding rests on one, with its
 numbers.
+
+**A before-and-after capture, or a timing, is an experiment too.** For `glade_hsm2`, run
+`tests/tools/hsm2_capture.sh` on a `git archive` of `origin/main` and on the review worktree,
+check the first line of each (the `cli.py` it imported), and `diff -r` the two
+(`.claude/skills/unplanned-city-sweep/SKILL.md`, step 6, has the commands). Its two `.both`
+files are the unbuffered runs with stdout and stderr together: streams captured apart cannot
+show a change of order between them. A case the script lacks is added to the script, not
+written beside it. A capture of another tool is a bash script in the scratchpad: the session's
+shell may be zsh, which passes `"recall -f"` in a variable as one word. A timing comparison
+runs the two sides turn about, round by round, on a warm cache, and reports the medians and
+the number of rounds.
 
 ## 4. Verify the tests prove the claim
 
@@ -176,12 +218,21 @@ have passed.
   "1.39 PiB" agree to within 11 TiB. Say what was compared exactly and what to a precision.
 - A test that skips here (no MPI, no GNU `find`, not on GLADE) proved nothing here, and a
   test that fakes a library never reached it: say where the real thing ran.
+- A green check does not say which tests ran inside it. When the PR body calls a test
+  GLADE-only, or a claim rests on a `*_test.sh`, read the job's log (the job id is in the
+  check's link):
+
+  ```sh
+  gh run view --job <id> --log | grep -E '_test\.sh|SKIPPED'
+  ```
+
+  #44's body called two shell tests GLADE-only and unrun; both had run and passed on Ubuntu,
+  and the test nobody had run was the `site` test.
 
 Report CI from the brief; when it is pending, say so. For a failed check the brief prints the
 command that shows its log, and for a run on a later attempt the one that shows what failed
-before the rerun: read it. A red run on one of the two timing tests
-(`docs/walk-changelog.md`, Open) is named and shown passing on a rerun before it is called a
-flake.
+before the rerun: read it. A red run on one of the timing tests (`docs/walk-changelog.md`,
+Open, names them) is named and shown passing on a rerun before it is called a flake.
 
 ## 5. Report
 
@@ -202,6 +253,11 @@ parity test on real GPFS, a tool run from the PR head) is offered here as an opt
 size, never run unasked. Never ask while a search agent is still running: every option rests
 on finished research. The question takes four options: group the findings into two or three
 picks by what they protect, keep an offered run as its own option, and end with "None".
+
+When the answer comes back with a question of the user's beside the picks, post what was
+clearly picked, keep the finding asked about as a note, and answer the question first thing
+after. It becomes a request when the user says so: a line to the owner then, and a mention in
+the re-check reply, since the comment still calls it a note.
 
 **A picked run on a login node** uses the review's copy on Derecho (step 1; mirror the head
 first). The `site` tests and a parity script read campaign storage and write only under
@@ -279,11 +335,13 @@ left. It also goes to the owner's session when that is who asked.
 Update the PR's project memory, or write one: reviewed on which date, what landed or was
 requested (SHAs), what was noted and why it was left. One index line in `MEMORY.md` says the
 same in a few words and names the PR as `#N`, so the next brief finds it. When the user merges
-while the session is open, add the squash SHA to both, and leave the review worktree detached
-for the next review. List what the review left on Derecho scratch (what the mirror
+while the session is open, add the squash SHA to both, and detach the review worktree at
+`origin/main`: its environment imports whatever commit it sits at, and the next brief is run
+from it. List what the review left on Derecho scratch (what the mirror
 moved aside, a scratch `log_dir`): removing them is a deletion the user confirms. When
 the review met friction with this skill or the brief, list it for the user with a proposed
-fix each: the skill grows from its use.
+fix each: the skill grows from its use. Over a series of reviews keep one list in a memory
+note and add to it at each close-out, so it is folded in once, when the user asks.
 
 ## Boundaries
 
