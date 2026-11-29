@@ -12,13 +12,16 @@ GLADE (2026-11-28/29, docs/HANDOFF-glade-hsm2.md):
     files the owner write bit decides, with no extra call;
   - batched mmchattr carries on past a file it cannot change, exits non-zero and names each
     failed file at the start of a stderr line ("<path>: Change immutable flag failed: ...").
-    About 2 ms per file in batches of 200.
+    About 1.7 ms per file in batches of 200, one call at a time; calls in parallel scale:
+    4,000 files took 6.8 s with 1, 1.5 s with 8 and 0.95 s with 16 at once (Derecho login
+    node, 2026-11-29, two runs each).
 
 Offline files are left to the service: it clears them only after their data is back.
 """
 
 import os
 import subprocess
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from typing import NamedTuple, Optional
 
 from hpc_file_utils.hsm import settings
@@ -107,9 +110,14 @@ def _first_line(err):
 
 
 def clear_immutable(paths, ts, on_failed, gpfs=None, mmchattr=None, run=subprocess.run,
-                    batch=BATCH, max_bytes=MAX_ARGV_BYTES, timeout=TIMEOUT, progress=None):
+                    batch=BATCH, max_bytes=MAX_ARGV_BYTES, timeout=TIMEOUT, progress=None,
+                    jobs=None):
     """Run `mmchattr -E <ts> -i no <paths...>` over paths (any iterable: it is streamed) in
     batches, and return a ClearResult.
+
+    The first batch runs alone; then up to jobs batches run at once (default
+    GLADE_HSM_CLEAR_JOBS), with at most 2 x jobs queued, so paths are never all in memory.
+    on_failed and progress are called from the calling thread only.
 
     ts is the expiration time in the service's format (requests.timestamp()). Every path not
     cleared is passed to on_failed(list) a batch at a time, for the caller to list for the
@@ -118,11 +126,10 @@ def clear_immutable(paths, ts, on_failed, gpfs=None, mmchattr=None, run=subproce
     is called with (cleared, failed) after each batch.
     """
     mmchattr = mmchattr or settings.mmchattr_path()
-    cleared = failed = n = 0
-    degraded = None
-    it = _batches(paths, batch, max_bytes)
-    for b in it:
-        n += 1
+    jobs = max(1, settings.clear_jobs() if jobs is None else jobs)
+
+    def one(b, first):
+        """Run one batch (in any thread): (batch, its failures, why to degrade or None)."""
         argv = [mmchattr, "-E", ts, "-i", "no", *b]
         try:
             cp = run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -131,26 +138,60 @@ def clear_immutable(paths, ts, on_failed, gpfs=None, mmchattr=None, run=subproce
         except subprocess.TimeoutExpired as exc:
             rc, err = None, exc.stderr or b""
         except OSError as exc:              # no such file, not executable
-            rc, err, degraded = None, b"", f"cannot run {mmchattr}: {exc.strerror}"
+            return b, b, f"cannot run {mmchattr}: {exc.strerror}"
+        if rc == 0:
+            return b, [], None
         err = err.decode("utf-8", "surrogateescape") if isinstance(err, bytes) else err
-        if degraded:
-            bad = b
-        elif rc == 0:
-            bad = []
-        else:
-            bad = _failures(b, err, gpfs)
-            if n == 1 and len(bad) == len(b):
-                why = "timed out" if rc is None else (_first_line(err) or f"exit status {rc}")
-                degraded = f"{mmchattr} cleared nothing in its first batch: {why}"
+        bad = _failures(b, err, gpfs)
+        if first and len(bad) == len(b):
+            why = "timed out" if rc is None else (_first_line(err) or f"exit status {rc}")
+            return b, bad, f"{mmchattr} cleared nothing in its first batch: {why}"
+        return b, bad, None
+
+    cleared = failed = 0
+
+    def account(b, bad):                    # main thread only: on_failed and progress
+        nonlocal cleared, failed
         cleared += len(b) - len(bad)
         if bad:
             failed += len(bad)
             on_failed(bad)
         if progress is not None:
             progress(cleared, failed)
-        if degraded:
-            for rest in it:
-                failed += len(rest)
-                on_failed(rest)
-            break
+
+    it = _batches(paths, batch, max_bytes)
+    b = next(it, None)
+    if b is None:
+        return ClearResult(0, 0, 0, None)
+    n = 1
+    b, bad, degraded = one(b, True)         # alone: it decides whether to go on
+    account(b, bad)
+    if not degraded:
+        pool = ThreadPoolExecutor(max_workers=jobs)
+        pending = set()
+        try:
+            for b in it:
+                n += 1
+                pending.add(pool.submit(one, b, False))
+                if len(pending) >= 2 * jobs:        # bounded: paths are streamed
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for f in done:
+                        b_, bad, why = f.result()
+                        account(b_, bad)
+                        degraded = degraded or why
+                    if degraded:
+                        break
+            for f in as_completed(pending):
+                b_, bad, why = f.result()
+                account(b_, bad)
+                degraded = degraded or why
+            pending = set()
+        finally:
+            # on an interrupt or a failure, run no more queued batches; wait for those
+            # running (each is bounded by its timeout)
+            pool.shutdown(wait=True, cancel_futures=bool(pending))
+    if degraded:
+        for rest in it:
+            failed += len(rest)
+            on_failed(rest)
     return ClearResult(cleared, failed, n, degraded)

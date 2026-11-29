@@ -148,10 +148,17 @@ Recalls normally start within about 30 minutes of a request; follow them with: g
   writable (with their 7 days) and writes no request.
 
 **How making files writable works** (`immutable.py`). `mmchattr` runs in batches of 200
-paths (argv lists, no shell, a timeout each). It carries on past a file it cannot change and
-names it on stderr; with libgpfs the READONLY flag of a failed batch's files is re-read
-instead, and that is the truth. Those files go in the request. About 2 ms per file was
-measured in batches on GLADE. The service's own `-E` reads back as nothing a user can see
+paths (argv lists, no shell, a timeout each): the first batch alone, which decides whether to
+go on, then `GLADE_HSM_CLEAR_JOBS` (8) at once. It carries on past a file it cannot change
+and names it on stderr; with libgpfs the READONLY flag of a failed batch's files is re-read
+instead, and that is the truth. Those files go in the request, which is written only after
+the clear, so it holds them. Measured on a Derecho login node (4,000 files, 2 runs each):
+
+| calls at once | 1 | 2 | 4 | 8 | 16 |
+|---|--:|--:|--:|--:|--:|
+| seconds | 6.7, 6.9 | 4.9, 4.1 | 2.6, 2.2 | 1.50, 1.45 | 0.96, 0.94 |
+| per million files | 28 min | 19 min | 10 min | 6 min | 4 min |
+ The service's own `-E` reads back as nothing a user can see
 (`mmlsattr`, the expiration-time `gpfs_fcntl` getter), but the 2026-11-29 weekly run left
 files with a user's `-E <now>` out of its re-lock lists, as it does for the service's.
 
@@ -171,6 +178,7 @@ two heuristic knobs once, as it starts). This table is its `SETTINGS`;
 | `GLADE_HSM_TTY` | `/dev/tty` | where the y/n answer is read from (tests point it at a file) |
 | `GLADE_HSM_LOCAL_IMMUTABLE` | 1 | `0`: recall leaves every resident immutable file to the HSM service, as `--no-local-immutable` does |
 | `GLADE_HSM_MMCHATTR` | `/usr/lpp/mmfs/bin/mmchattr` | the mmchattr recall runs to make resident files writable |
+| `GLADE_HSM_CLEAR_JOBS` | 8 | mmchattr calls recall runs at once (batches of 200 files) |
 | `GPFS_BLOCKSIZE` | 512 | bytes per allocated block, as in bash |
 | `HSM_THRESHOLD_SIZE_CHECK` | 100 MiB − 10 | the size heuristic's threshold in bytes, as in bash |
 

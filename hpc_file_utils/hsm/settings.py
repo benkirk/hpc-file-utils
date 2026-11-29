@@ -21,6 +21,7 @@ DEFAULT_STATUS_FILE = "/glade/u/CS_HSM/hsm.status"
 DEFAULT_LIBGPFS = "/usr/lpp/mmfs/lib/libgpfs.so"
 DEFAULT_TTY = "/dev/tty"
 DEFAULT_MMCHATTR = "/usr/lpp/mmfs/bin/mmchattr"
+DEFAULT_CLEAR_JOBS = 8
 DEFAULT_BLOCKSIZE = 512
 DEFAULT_THRESHOLD = 100 * MiB - 10
 
@@ -46,6 +47,8 @@ SETTINGS = (
             "`--no-local-immutable` does"),
     Setting("GLADE_HSM_MMCHATTR", f"`{DEFAULT_MMCHATTR}`",
             "the mmchattr recall runs to make resident files writable"),
+    Setting("GLADE_HSM_CLEAR_JOBS", f"{DEFAULT_CLEAR_JOBS}",
+            "mmchattr calls recall runs at once (batches of 200 files)"),
     Setting("GPFS_BLOCKSIZE", f"{DEFAULT_BLOCKSIZE}",
             "bytes per allocated block, as in bash"),
     Setting("HSM_THRESHOLD_SIZE_CHECK", "100 MiB − 10",
@@ -85,6 +88,10 @@ def local_immutable():
 
 def mmchattr_path():
     return os.environ.get("GLADE_HSM_MMCHATTR", DEFAULT_MMCHATTR)
+
+
+def clear_jobs():
+    return int(os.environ.get("GLADE_HSM_CLEAR_JOBS", DEFAULT_CLEAR_JOBS))
 
 
 def blocksize():

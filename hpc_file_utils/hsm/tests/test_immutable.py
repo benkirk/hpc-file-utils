@@ -5,6 +5,8 @@ import errno
 import os
 import stat
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -19,7 +21,8 @@ MM = "/fake/mmchattr"
 
 
 class Runner:
-    """Stands in for subprocess.run: records argv; fails(batch) -> (rc, stderr bytes)."""
+    """Stands in for subprocess.run: records argv; fails(batch) -> (rc, stderr bytes);
+    raises(call number, argv) -> an exception to raise, or None."""
 
     def __init__(self, fails=None, raises=None):
         self.calls = []
@@ -29,7 +32,7 @@ class Runner:
     def __call__(self, argv, **kw):
         self.calls.append((argv, kw))
         if self.raises is not None:
-            exc = self.raises(len(self.calls))
+            exc = self.raises(len(self.calls), argv)
             if exc is not None:
                 raise exc
         rc, err = self.fails(argv[5:])
@@ -59,7 +62,8 @@ def test_batches_of_200_with_the_service_convention():
     r = Runner()
     res, failed = clear(PATHS, r)
     assert res == ClearResult(450, 0, 3, None) and failed == []
-    assert [len(a) - 5 for a, _ in r.calls] == [BATCH, BATCH, 50]
+    assert sorted(len(a) - 5 for a, _ in r.calls) == [50, BATCH, BATCH]   # any order after
+    assert len(r.calls[0][0]) - 5 == BATCH                                # the first, alone
     argv, kw = r.calls[0]
     assert argv[:5] == [MM, "-E", TS, "-i", "no"]
     assert argv[5:] == PATHS[:200]
@@ -71,7 +75,7 @@ def test_batches_are_also_bounded_by_argv_bytes():
     long = [f"/c/COLD_STORAGE/{'x' * 1000}{i}" for i in range(10)]
     r = Runner()
     clear(long, r, max_bytes=3 * 1020)
-    assert [len(a) - 5 for a, _ in r.calls] == [3, 3, 3, 1]
+    assert sorted(len(a) - 5 for a, _ in r.calls) == [1, 3, 3, 3]
 
 
 def test_per_file_refusals_are_named_on_stderr():
@@ -114,20 +118,20 @@ def test_with_libgpfs_unknown_files_fall_back_to_stderr():
 
 
 def test_a_timeout_counts_as_a_failed_batch():
-    def raises(n):
-        return subprocess.TimeoutExpired([MM], 1) if n == 2 else None
+    def raises(n, argv):
+        return subprocess.TimeoutExpired([MM], 1) if PATHS[200] in argv else None
     res, failed = clear(PATHS, Runner(raises=raises))
     assert res == ClearResult(250, 200, 3, None) and failed == PATHS[200:400]
 
 
 def test_a_first_batch_timeout_degrades():
-    res, failed = clear(PATHS, Runner(raises=lambda n: subprocess.TimeoutExpired([MM], 1)))
+    res, failed = clear(PATHS, Runner(raises=lambda n, a: subprocess.TimeoutExpired([MM], 1)))
     assert res.cleared == 0 and failed == PATHS and "timed out" in res.degraded
 
 
 @pytest.mark.parametrize("err", [errno.ENOENT, errno.EACCES])
 def test_no_binary_degrades_to_the_full_list(err):
-    r = Runner(raises=lambda n: OSError(err, os.strerror(err)))
+    r = Runner(raises=lambda n, a: OSError(err, os.strerror(err)))
     res, failed = clear(PATHS, r)
     assert res.cleared == 0 and res.failed == 450 and failed == PATHS
     assert len(r.calls) == 1 and res.degraded.startswith(f"cannot run {MM}")
@@ -148,8 +152,105 @@ def test_a_first_batch_that_clears_some_does_not_degrade():
 
 def test_progress_after_each_batch():
     seen = []
-    clear(PATHS, Runner(refuse({PATHS[0]})), progress=lambda c, f: seen.append((c, f)))
+    clear(PATHS, Runner(refuse({PATHS[0]})), progress=lambda c, f: seen.append((c, f)),
+          jobs=1)
     assert seen == [(199, 1), (399, 1), (449, 1)]
+
+
+class SlowRunner(Runner):
+    """A Runner whose calls take a while, recording when each starts and ends and how many
+    run at once."""
+
+    def __init__(self, delay=0.03, **kw):
+        super().__init__(**kw)
+        self.delay = delay
+        self.lock = threading.Lock()
+        self.running = self.most = 0
+        self.spans = []
+
+    def __call__(self, argv, **kw):
+        with self.lock:
+            self.running += 1
+            self.most = max(self.most, self.running)
+        t0 = time.monotonic()
+        try:
+            time.sleep(self.delay)
+            return super().__call__(argv, **kw)
+        finally:
+            with self.lock:
+                self.running -= 1
+                self.spans.append((t0, time.monotonic(), argv[5]))
+
+
+MANY = [f"/c/COLD_STORAGE/g{i:05d}" for i in range(20 * BATCH)]
+
+
+@pytest.mark.parametrize("jobs", [1, 4, 8])
+def test_after_the_first_batch_up_to_jobs_calls_run_at_once(jobs):
+    r = SlowRunner()
+    res, failed = clear(MANY, r, jobs=jobs)
+    assert res == ClearResult(len(MANY), 0, 20, None) and failed == []
+    assert r.most == jobs
+    first = next(sp for sp in r.spans if sp[2] == MANY[0])
+    assert all(first[1] <= sp[0] for sp in r.spans if sp is not first)   # it ran alone
+    assert sorted(p for a, _ in r.calls for p in a[5:]) == MANY
+
+
+def test_the_jobs_default_is_the_setting(monkeypatch):
+    monkeypatch.setenv("GLADE_HSM_CLEAR_JOBS", "3")
+    r = SlowRunner()
+    clear(MANY, r)
+    assert r.most == 3
+
+
+def test_paths_are_streamed_not_all_queued():
+    """At most 2 x jobs batches wait beyond those running: the paths are an iterator over a
+    dot-file that can hold millions."""
+    taken = [0]
+
+    def paths():
+        for p in MANY:
+            taken[0] += 1
+            yield p
+
+    ahead = []
+    done = [0]
+    base = SlowRunner(delay=0.01)
+
+    def run(argv, **kw):
+        ahead.append(taken[0] - done[0] * BATCH)
+        try:
+            return base(argv, **kw)
+        finally:
+            with base.lock:
+                done[0] += 1
+
+    clear_immutable(paths(), TS, [].extend, mmchattr=MM, run=run, jobs=2)
+    assert max(ahead) <= (2 * 2 + 2) * BATCH
+
+
+def test_failures_in_parallel_batches_are_each_listed_once():
+    bad = set(MANY[BATCH + 5::BATCH])                 # one in every batch but the first
+    res, failed = clear(MANY, SlowRunner(delay=0.005, fails=refuse(bad)), jobs=8)
+    assert sorted(failed) == sorted(bad) and res.cleared == len(MANY) - len(bad)
+
+
+def test_a_later_batch_that_cannot_start_degrades_and_lists_the_rest():
+    r = SlowRunner(delay=0.005,
+                   raises=lambda n, a: OSError(errno.ENOENT, "gone") if n == 4 else None)
+    res, failed = clear(MANY, r, jobs=2)
+    assert res.degraded.startswith(f"cannot run {MM}")
+    done = [p for a, _ in r.calls for p in a[5:] if p not in failed]
+    assert sorted(done + failed) == MANY                # every path once, cleared or listed
+    assert len(r.calls) < 20                            # it stopped submitting
+
+
+def test_an_interrupt_stops_the_queued_batches():
+    r = SlowRunner(delay=0.02,
+                   raises=lambda n, a: KeyboardInterrupt() if n == 3 else None)
+    with pytest.raises(KeyboardInterrupt):
+        clear(MANY, r, jobs=2)
+    assert len(r.calls) < 20
 
 
 def test_nothing_to_clear_runs_nothing():
