@@ -220,12 +220,25 @@ hpc_file_utils/hsm/
      Confirm it with `mmlsattr -L` (`immutable: no`, plus the expiration time). The weekly
      policy makes it immutable again later. Also try `gpfs_fcntl(GPFS_FCNTL_SET_IMMUTABLE /
      SET_EXPIRATION_TIME)` via ctypes on an `O_RDONLY` fd as a fork-free option, keeping
-     whichever works.
+     whichever works. Record in the same test (2026-11-28 additions):
+     - what `os.access(W_OK)` says on an immutable file you own, before and after. The man
+       page asks for "write permission for the files", and an immutable file may count as
+       not writable, which would make the `access()` filter below skip every candidate;
+     - whether `GPFS_WINATTR_READONLY` drops with `immutable: no`;
+     - the cost per file of a batched call (for example 200 files), for 5,000-file trees.
+   - **What the service does** (read 2026-11-28): `set_immutable.pl unset` runs
+     `mmchattr --expiration-time <date +%F@%T> -i no '<file>'`, **one fork per file**, and only
+     for paths matching `/gpfs/csfs1/.../COLD_STORAGE/...` or `.../COLD_STORAGE_SINGLE_COPY/...`.
+     Pass the same `-E` format. Every resident file handed to the service costs it a fork as
+     root, which is one more reason to clear our own files ourselves.
+   - **No admin consultation** is needed for user-side clearing (user, 2026-11-28): it uses
+     permissions users already have and the service's own convention.
    - **Then implement the hybrid** (user's decision, 2026-11-27). The candidates are resident
      files under the requested `COLD_STORAGE*` paths that are immutable (READONLY winattr).
      After confirmation:
      1. **Clear what we can.** Run `clear_immutable()` in batches of about 200 files per call,
-        but only on files we can write (`os.access(W_OK)`; skip the rest without trying).
+        but only on files we can write: `os.access(W_OK)`, or the owner and mode bits if the
+        first test shows that `access()` refuses immutable files. Skip the rest without trying.
         Always pass `-E <now>`, mirroring the service's `set_immutable.pl unset`, so the
         weekly policy's 7-day window starts now. Without it the next weekly run would make
         the files immutable again at once.
@@ -235,8 +248,8 @@ hpc_file_utils/hsm/
      3. **Degrade fully.** If user-side clearing does not work at all (Phase 3's test fails, or
         the first batch fails with a permission or "not supported" error), put every candidate
         in the list. That is the old full-list approach. `--no-local-immutable`, or
-        `GLADE_HSM_LOCAL_IMMUTABLE=0`, forces this mode, for example if the HSM admins prefer
-        root to do all of it or change the expiration-time convention.
+        `GLADE_HSM_LOCAL_IMMUTABLE=0`, forces this mode, for example if the expiration-time
+        convention ever changes.
    - **Leave offline files to the service.** It clears their immutability only after the data
      is back, so a stub cannot be modified before its recall.
    - **Ordering:** confirm, then clear, then write the `.filelist`. The clearing results decide
@@ -244,6 +257,13 @@ hpc_file_utils/hsm/
      cleared, write no `.filelist` at all.
    - **Messaging:** "N files are now writable; M files queued for the HSM service (offline,
      or not ours to change)". Add the counts to the request `.log` too.
+   - **Where it goes** (code as of #40): `recall.py` builds requests and `scan.py` streams the
+     offline paths through `offline_sink`. Candidates can number in the millions, as small
+     files do, so stream them too, through a second sink into their own dot-file. Don't hold
+     them in memory. `classify.FileInfo.readonly` already carries the READONLY flag, and it
+     is `None` without libgpfs. With no flag, assume immutable under `COLD_STORAGE*`. The
+     prompt shows both counts. File recalls get the same treatment for their resident
+     arguments.
    - **Tests:**
      - unit tests with a fake `clear_immutable()`: all cleared, some failed, none possible;
      - assert the list contents in each mode;
