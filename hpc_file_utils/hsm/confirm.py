@@ -1,7 +1,8 @@
 """The y/n confirmation, as bash glade_hsm's get_confirmation (common.sh).
 
-The answer is read from GLADE_HSM_TTY (default /dev/tty; tests point it at a file), one
-character, like `read -n 1`: on a terminal the first key press counts, no Enter needed.
+The answer is read from GLADE_HSM_TTY (settings.tty_path(): default /dev/tty; tests point
+it at a file), one character, like `read -n 1`: on a terminal the first key press counts, no
+Enter needed.
 Only "y" or "Y" proceeds. The file is reopened for every prompt, as bash does, so one
 answer file serves several prompts. -f/--force skips the question.
 
@@ -11,15 +12,11 @@ The prompt goes to stderr (bash printed it to stdout), so stdout stays the resul
 import os
 import sys
 
-DEFAULT_TTY = "/dev/tty"
+from hpc_file_utils.hsm import settings
 
 
 class ConfirmError(Exception):
     """No answer can be read (no terminal): the message is for the user."""
-
-
-def tty_path():
-    return os.environ.get("GLADE_HSM_TTY", DEFAULT_TTY)
 
 
 def _read_one(f):
@@ -43,7 +40,7 @@ def confirm(prompt, force=False, err=None):
     if force:
         return True
     err = err or sys.stderr
-    path = tty_path()
+    path = settings.tty_path()
     try:
         f = open(path, "rb", buffering=0)
     except OSError as exc:

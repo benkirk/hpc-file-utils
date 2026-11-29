@@ -151,10 +151,10 @@ def test_an_unexpected_worker_error_is_raised_not_a_short_count(tree, monkeypatc
     real_classify = scan_mod.classify
     boom = str(tree / "e" / "f07")
 
-    def flaky(path, gpfs=None):
+    def flaky(path, gpfs=None, k=None):
         if path == boom:
             raise RuntimeError("bug in a worker")
-        return real_classify(path, gpfs)
+        return real_classify(path, gpfs, k)
 
     monkeypatch.setattr(scan_mod, "classify", flaky)
     for threads in (1, 4):
@@ -173,9 +173,9 @@ def test_a_flat_directory_does_not_queue_all_its_files(tmp_path, monkeypatch):
         real(root / f"f{f:03d}", 1)
     real_classify = scan_mod.classify
 
-    def slow(path, gpfs=None):
+    def slow(path, gpfs=None, k=None):
         time.sleep(0.0005)
-        return real_classify(path, gpfs)
+        return real_classify(path, gpfs, k)
 
     monkeypatch.setattr(scan_mod, "classify", slow)
     monkeypatch.setattr(scan_mod, "BATCH", 4)
@@ -229,9 +229,9 @@ def test_a_failing_sink_past_the_bound_aborts_the_scan(tmp_path, monkeypatch, th
         sparse(root / f"off{f:03d}", 200 * MiB)
     real_classify = scan_mod.classify
 
-    def slow(path, gpfs=None):
+    def slow(path, gpfs=None, k=None):
         time.sleep(0.0002)
-        return real_classify(path, gpfs)
+        return real_classify(path, gpfs, k)
 
     monkeypatch.setattr(scan_mod, "classify", slow)
     monkeypatch.setattr(scan_mod, "BATCH", 4)

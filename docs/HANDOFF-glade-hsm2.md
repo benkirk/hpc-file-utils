@@ -170,6 +170,8 @@ hpc_file_utils/hsm/
   classify.py   state on disk|migrated|premigrated (+immutable, compressed); heuristic fallback
   requests.py   labels, timestamps, log/filelist writers (temp file in log_dir + os.replace)
   confirm.py    GLADE_HSM_TTY prompt
+  settings.py   every environment setting (SETTINGS = the README's table), read when used;
+                a new one (GLADE_HSM_LOCAL_IMMUTABLE) goes here and in the README
   immutable.py  Phase 3: clear_immutable(paths) -> (cleared, failed): batched
                 `mmchattr -E <now> -i no` (or gpfs_fcntl if that works as a user)
   tests/        unit tests (FakeGpfs, tmp trees, env overrides)
