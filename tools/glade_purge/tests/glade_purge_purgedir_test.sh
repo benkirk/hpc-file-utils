@@ -146,6 +146,25 @@ run "${c}" -q -f "${c}/ro/item"
     || fail "unwritable parent (rc ${rc}): ${out}"
 chmod 755 "${c}/ro"
 
+# an existing .PURGE that is unusable is refused before the prompt, and by --where
+for kind in symlink unwritable; do
+    c=$(new_case "purge-${kind}")
+    mkdir -p "${c}/d1"; touch "${c}/f1"
+    case ${kind} in
+        symlink)    mkdir "${c}/elsewhere"; ln -s elsewhere "${c}/.PURGE" ;;
+        unwritable) mkdir "${c}/.PURGE"; chmod 555 "${c}/.PURGE" ;;
+    esac
+    run "${c}" -q -f "${c}/f1" "${c}/d1"
+    [[ ${rc} -ne 0 && -e "${c}/f1" && -d "${c}/d1" ]] \
+        && ok "a .PURGE that is a ${kind/unwritable/read-only directory} is refused before anything is removed" \
+        || fail "${kind} .PURGE (rc ${rc}): ${out}"
+    run "${c}" --where "${c}/d1"
+    [[ ${rc} -ne 0 ]] && ok "--where refuses a .PURGE that is a ${kind/unwritable/read-only directory}" \
+        || fail "--where with a ${kind} .PURGE (rc ${rc}): ${out}"
+    # this test's own .PURGE, not one glade_purge made: --clean below must not see it
+    chmod 755 "${c}/.PURGE" 2>/dev/null; rm -rf "${c:?}/.PURGE"
+done
+
 #----------------------------------------------------------------------------
 for mode in 755 2775 777; do
     c=$(new_case "mode-${mode}")
@@ -162,6 +181,22 @@ for mode in 755 2775 777; do
         && ok "a ${mode} directory gets a ${want} .PURGE" \
         || fail "mode ${mode}: got '${got}', want ${want} (rc ${rc}): ${out}"
 done
+
+# a shared .PURGE takes the group of the directory above, which is not setgid
+# here, so mkdir alone would give it our primary group
+other_group=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -n 1)
+if [[ -n ${other_group} ]]; then
+    c=$(new_case group)
+    mkdir -p "${c}/x"
+    chgrp "${other_group}" "${c}"; chmod 775 "${c}"
+    run "${c}" -q -f "${c}/x"
+    got=$(stat -c %g "${c}/.PURGE" 2>/dev/null)
+    [[ ${rc} -eq 0 && ${got} == "${other_group}" ]] \
+        && ok "a shared .PURGE takes the group of the directory it is made in" \
+        || fail "group of a shared .PURGE: got '${got}', want ${other_group} (rc ${rc}): ${out}"
+else
+    echo "ok   - (not checked: the group of a shared .PURGE needs a secondary group)"
+fi
 
 #----------------------------------------------------------------------------
 run "${scratch}" --clean -q -f

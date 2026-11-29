@@ -291,6 +291,17 @@ find_purgedir()
     else
         purgedir="${top}/.PURGE"
     fi
+
+    # an existing .PURGE must be a real directory: a symlink there would send
+    # every user's items wherever it points. And it must be usable by us.
+    # (checked here, so the pre-check before the prompt and --where see it)
+    if [[ -L "${purgedir}" || ( -e "${purgedir}" && ! -d "${purgedir}" ) ]]; then
+        refuse "${item}" "${purgedir} exists but is not a directory: $(ls -ld "${purgedir}")"
+    fi
+    if [[ -d "${purgedir}" && ! -w "${purgedir}" ]]; then
+        refuse "${item}" "the existing purge directory is not writable, check its ownership" \
+               "and permissions: $(ls -ld "${purgedir}")"
+    fi
 }
 
 
@@ -307,18 +318,14 @@ get_purgedir()
     local item="${1}"
     find_purgedir "${item}"
 
-    # an existing .PURGE must be a real directory: a symlink there would send
-    # every user's items wherever it points
-    if [[ -L "${purgedir}" || ( -e "${purgedir}" && ! -d "${purgedir}" ) ]]; then
-        refuse "${item}" "${purgedir} exists but is not a directory: $(ls -ld "${purgedir}")"
-    fi
-
     # create purgedir if needed
     if [[ ! -d "${purgedir}" ]]; then
 
         # a new .PURGE/ is as shared as the directory it is made in: whoever
-        # could create it there can use it. When shared, setgid keeps the group,
-        # and the sticky bit stops users removing each other's stashes.
+        # could create it there can use it. When shared, it takes that
+        # directory's group (mkdir gives the creator's own unless that one is
+        # setgid), setgid keeps the group for what goes in, and the sticky bit
+        # stops users removing each other's stashes.
         # (a directory writable only through an ACL is not seen as shared)
         local top="${purgedir%/.PURGE}"
         [[ -n "${top}" ]] || top="/"
@@ -337,6 +344,9 @@ get_purgedir()
         if mkdir --mode="${newdir_mode}" -- "${purgedir}" 2>/dev/null; then
             verbose_echo "Creating new purge directory: ${purgedir}"
             if [[ 1 -eq ${shared} ]]; then
+                # before the chmod: a chgrp may clear setgid. Best effort, as
+                # only a member of the group can give it the directory.
+                chgrp --reference="${top}" -- "${purgedir}" 2>/dev/null || true
                 chmod g+s,+t "${purgedir}"
             fi
 
@@ -485,7 +495,7 @@ purge_subdir()
     local n_concurrent=6
 
     # does my_subdir still exist? could have been cleaned up by a different process
-    [[ -d "${my_subdir}" ]] || return
+    [[ -d "${my_subdir}" ]] || return 0
 
     # pedantic error checking; make sure we're removing something under a ".PURGE" directory
     [[ "${my_subdir}" == *"/.PURGE/"* ]] || { echo "Refusing to process ${my_subdir} - path does not contain \"/.PURGE/\"!"; exit 1; }
@@ -556,12 +566,14 @@ purge_directories()
                 continue
             fi
 
-            # loop over top-level subdirectories from purgedir
+            # loop over top-level subdirectories from purgedir: only our own.
+            # In a shared .PURGE anyone can make a directory with our name on it.
             while read -r -d '' subdir; do
 
                 purge_subdir "${subdir}" || leftovers=1
 
-            done < <(find "${purgedir}" -maxdepth 1 -mindepth 1 -type d -name "${USER}-purge-*"  -print0)
+            done < <(find "${purgedir}" -maxdepth 1 -mindepth 1 -type d -name "${USER}-purge-*" \
+                          -user "$(id -u)" -print0)
             # end loop on subdirectories
 
         done < "${KNOWN_PURGEDIRS}"
