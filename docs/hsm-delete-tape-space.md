@@ -171,7 +171,6 @@ scan: tapes unknown", as expected. On the csgteam tree: all 19 files skipped as 
 and not ours to make writable. That is why delete now says "Nothing to delete" in that case
 instead of asking for a count of 0.
 
-
 **Clearing immutability on an offline file, as its owner (2026-11-29 20:54).** On the
 single-copy file taken from the earlier staging (offline since that day's migration):
 `mmchattr -E <now> -i no` returned 0 in 12 ms. `mmlsattr -L` went from `immutable: yes`,
@@ -180,3 +179,13 @@ went from 0x301 to 0x101 (READONLY dropped, OFFLINE kept), with 1 block allocate
 after, and the same inode and generation. The service's status showed no recall task.
 40 minutes later the file was still `ARCHIVE OFFLINE`, `immutable: no`, and the service still
 had no recall task.
+
+**The first real delete of an offline file (2026-11-30 06:06).** One of the two-copy files
+taken from the earlier staging, offline since the 2026-11-29 migration (which finished at
+03:50), still immutable (`ARCHIVE OFFLINE READONLY`). A dry run first gave the inode and
+generation recorded at staging, offline, 2 copies, and tapes unknown (it migrated after that
+day's scan). Then `glade_hsm2 delete --yes-delete 1`, with `log_dir` on scratch: it cleared
+immutability, unlinked the file and exited 0 in 5 s. It left a manifest (mode 600) with the
+file's state, size, inode, generation, copies and `- -` for the tapes, and a log (mode 644)
+with the counts, in `log_dir`, and nothing else. The other files in the directory were
+untouched. Before and right after, the service's status showed no recall task.
