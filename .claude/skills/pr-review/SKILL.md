@@ -40,6 +40,11 @@ commits of `origin/main` that change the skills or the brief. Then detach the re
 at `origin/main`, run the brief from there, and Read `.claude/skills/pr-review/SKILL.md` and
 `.claude/skills/unplanned-city-sweep/SKILL.md` there before going on.
 
+**Read this file from disk at the start of every review, whatever the Skill tool returned.**
+A session's skill listing can be older than its checkout, and the brief cannot see that: the
+review of #47 was served a text from before #41 by a checkout at `origin/main`, with no
+`STALE` line.
+
 Then, before reading any code:
 
 - **Read what the brief lists.** Each row names a `CLAUDE.md` section and the documents that
@@ -49,12 +54,17 @@ Then, before reading any code:
   comment below" means the claim is there.
 - **`cat` the memory files** behind the index lines it prints: an earlier session may have
   shaped the PR (the design choice, the deferral, the measurement). The brief matches the PR
-  number, the head branch and the PRs the body cites; when it prints none, scan `MEMORY.md`
-  for the PR's area.
+  number, the head branch and the PRs the body cites. It prints apart the lines that name a
+  changed tool and no merge: the hand-off or the review an earlier session left on that tool,
+  which a PR's number does not lead to on its first review. When it prints none, scan
+  `MEMORY.md` for the PR's area.
 - **Load `unplanned-city-sweep`.** It is the lens for every PR: its "read as one design" seams
   and its lift, twin and propagate passes answer the standing question, "will this be
   repeated?".
 - **When it prints a `Twins:` line,** open the other side's files it names beside the diff.
+- **When it prints a `Caution:` line,** a test under the changed paths does more than its
+  name says (it asks at the terminal, it purges what it did not make): read the line before
+  running anything there.
 - **When it prints an `Instructions:` line,** the PR edits a skill or `CLAUDE.md`: text a
   later session will follow, not read. Trace each changed recipe (step 3). An edit to
   `CLAUDE.md` is the user's to make: the report says so, whoever wrote it.
@@ -83,6 +93,11 @@ Then, before reading any code:
   `logs/`. If `ssh derecho` wants an interactive login, try `ssh casper ssh derecho`; if
   neither works, do not wait: the job becomes an *ops* finding and the report says it did not
   run. This is the only job the review submits unasked.
+
+  When the owner's session says it has already mirrored the head into `hfu-review` and run
+  the job there, do not submit it again. Checksum a few changed files in the copy against
+  the head under review, read the newest file in the copy's `logs/`, and say in the report
+  at which commit the job ran.
 
 ## 2. Read by layer
 
@@ -194,13 +209,35 @@ when the code under it changes. Give every run a time limit (`timeout 60 ...`): 
 that waits on a child can wait for ever. The report says which finding rests on one, with its
 numbers.
 
+Three set-ups an experiment here has needed:
+
+- **Linux, or a second user** (a shell tool's permission paths, the GNU userland): a
+  container, `docker run ubuntu:24.04`, with the review worktree mounted read-only, a
+  `git archive origin/main` beside it, and users made with `useradd`.
+- **An interrupt.** A non-interactive bash starts a background job with SIGINT ignored, so
+  `kill -INT $!` does nothing and the tool runs on (in the review of #49 it went on to write
+  a request, which read as a bug of the tool's). Start the tool in its own process group with
+  SIGINT at its default, and signal the group:
+
+  ```sh
+  python3 -c 'import os, signal, sys; os.setpgrp(); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' <tool> <args> &
+  kill -INT -- -$!
+  ```
+- **The tree changing while a tool waits at its prompt.** Make the tool's answer file a FIFO
+  (`GLADE_HSM_TTY` for `glade_hsm2`), start the tool in the background, wait for the prompt's
+  text in its output, change the tree, then write the answer to the FIFO. Any tool that
+  deletes after asking is traced this way against `walkrm`'s re-check of the directory it
+  scanned (#50's F1: a subdirectory moved out, a symlink left in its place).
+
 **A before-and-after capture, or a timing, is an experiment too.** For `glade_hsm2`, run
 `tests/tools/hsm2_capture.sh` on a `git archive` of `origin/main` and on the review worktree,
 check the first line of each (the `cli.py` it imported), and `diff -r` the two
 (`.claude/skills/unplanned-city-sweep/SKILL.md`, step 6, has the commands). Its two `.both`
 files are the unbuffered runs with stdout and stderr together: streams captured apart cannot
 show a change of order between them. A case the script lacks is added to the script, not
-written beside it. A capture of another tool is a bash script in the scratchpad: the session's
+written beside it. A PR that adds a subcommand adds that subcommand's cases too (a dry run,
+its error paths): until it does, the capture covers only what the PR left alone, and the
+review says so (#50 added `delete` with no case). A capture of another tool is a bash script in the scratchpad: the session's
 shell may be zsh, which passes `"recall -f"` in a variable as one word. A timing comparison
 runs the two sides turn about, round by round, on a warm cache, and reports the medians and
 the number of rounds.
@@ -278,6 +315,10 @@ has them. Until the copy has its environment, `hfu-test/conda-env-derecho/bin/py
 pytest`, run from the copy, imports the copy (print `hpc_file_utils.__file__` to see): good
 for tests that launch no console script, and it is what the first such run used.
 
+A bash tool is run by path from the copy, after the mirror
+(`bash $copy/tools/glade_purge/glade_purge --where`). List its state directory before and
+after (`~/.glade_purge` for `glade_purge`), and say in the report whether it changed.
+
 **The picks are also the go-ahead for the review's comments on the PR** (step 7): the one
 findings comment, and a short reply after a re-check. Say so in the question.
 
@@ -303,7 +344,8 @@ commit and push to the PR branch, and to nothing else.
 - **One commit per finding**, explicit paths staged, an `area: what it does` title, a body
   saying the mechanism and the fix, the attribution lines. The fix keeps the trap in a short
   comment, never a changelog.
-- **Tests.** `make test` for what the diff touches, `make shellcheck` for shell. Never
+- **Tests.** `make test` for what the diff touches, `make shellcheck` for shell (`gmake` on
+  macOS: the system's make is 3.81, and `CLAUDE.md` asks for GNU make 4). Never
   regenerate a golden to make it pass. Then push, and read the SHAs for the comment.
 
 ## 7. Comment

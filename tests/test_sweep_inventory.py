@@ -399,6 +399,10 @@ def test_reading_list_names_only_what_the_tree_has():
         missing += [d for d in docs if not (REPO / d).is_file()]
     for side, read in brief.TWIN_SIDES:
         missing += [p for p in (side,) + read if not (REPO / p).exists()]
+    for prefixes, text in brief.CAUTIONS:
+        cited = re.findall(r"[\w./-]+/[\w./-]+\.sh", text)
+        missing += [p for p in prefixes + tuple(cited) if not (REPO / p).exists()]
+    missing += [prefix for prefix, _ in brief.AREAS if not (REPO / prefix).exists()]
     assert [p for p in missing if not _awaited(p)] == []
     assert brief.PENDING == inv.PENDING
 
@@ -583,6 +587,42 @@ def test_memory_lines_match_the_pr_its_branch_and_the_prs_it_cites(tmp_path):
     assert brief.cited_prs(pr) == [53, 7]
     lines = brief.memory_lines(55, index, branch="glade_hsm2-phase1", cited=brief.cited_prs(pr))
     assert [line[3] for line in lines] == ["A", "C", "D"]
+
+
+def test_area_memory_lines_name_a_changed_tool_and_no_merge(tmp_path):
+    """A PR on its first review: the hand-off and the last review of the same tool name no PR
+    this one cites (#50's brief printed none, with two such lines in the index)."""
+    index = _plant(tmp_path, "MEMORY.md", "- [A](a.md) — PR #49 glade_hsm2 Phase 3: F2 gates it\n"
+                   "- [B](b.md) — #45 glade_hsm2 submit.py: merged as 2acf48f\n"
+                   "- [C](c.md) — hsm2 Phase 4 state: next the staged files\n"
+                   "- [D](d.md) — glade_hsm status greps the logs\n"
+                   "- [E](e.md) — walktar baseline\n")
+    names = brief.areas_for_paths(["hpc_file_utils/hsm/delete.py", "docs/README.md"])
+    assert names == ["glade_hsm2", "hsm2"]
+    lines = brief.area_memory_lines(names, index)
+    assert [line[3] for line in lines] == ["A", "C"]          # not B (merged), not D (bash)
+    assert [line[3] for line in brief.area_memory_lines(names, index, skip=lines[:1])] == ["C"]
+    assert brief.areas_for_paths(["tools/glade_hsm/glade_hsm"]) == ["glade_hsm"]
+    assert [line[3] for line in brief.area_memory_lines(["glade_hsm"], index)] == ["D"]
+    assert brief.area_memory_lines([], index) == []
+    assert brief.area_memory_lines(names, tmp_path / "absent.md") == []
+
+
+def test_the_brief_prints_area_lines_and_a_caution(capsys, tmp_path):
+    index = _plant(tmp_path, "MEMORY.md", "".join(
+        "- [L%d](l.md) — glade_purge note %d\n" % (i, i) for i in range(8)))
+    made = brief.assemble({"number": 0, "pr": None, "checks": [], "diff": "",
+                           "changed": ["tools/glade_purge/glade_purge"]}, index=index)
+    brief.report(made)
+    out = capsys.readouterr().out
+    assert "Caution: tools/glade_purge/test.sh" in out and "/dev/tty" in out
+    assert "naming a changed tool (glade_purge) and no merge" in out
+    assert out.count("glade_purge note") == brief.MAX_AREA_LINES and "(+2 more)" in out
+    assert "Memory index lines: none" not in out
+    brief.report(brief.assemble({"number": 0, "pr": None, "checks": [], "diff": "",
+                                 "changed": ["docs/README.md"]}, index=index))
+    out = capsys.readouterr().out
+    assert "Caution:" not in out and "Memory index lines: none" in out
 
 
 def test_memory_lines_match_a_pr_written_without_its_hash(tmp_path):
