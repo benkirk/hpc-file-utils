@@ -342,3 +342,20 @@ def test_json_record(cold, capsys):
     assert rec["deleted"] == {"offline": 1, "premigrated": 0, "resident": 3}
     assert rec["deleted_others"] == 2 and rec["dirs_removed"] == 3
     assert rec["manifest"].endswith(".manifest") and rec["log"].endswith(".log")
+
+
+def test_nothing_to_delete_when_every_file_is_skipped(env, fake_mmchattr, tmp_path,
+                                                      monkeypatch, capsys):
+    """Data the user cannot write (another group's): no prompt, nothing written."""
+    camp, logs = env
+    d = camp / "lab" / "COLD_STORAGE" / "theirs"
+    d.mkdir(parents=True)
+    for n in ("x", "y"):
+        real(d / n, 1)
+        (d / n).chmod(0o444)
+    monkeypatch.setenv("GLADE_HSM_TTY", str(tmp_path / "no-tty"))   # would fail if asked
+    assert cli.main(["delete", str(d)]) == 0
+    out = capsys.readouterr()
+    assert "Skipped: 2 immutable files" in out.out and "Nothing to delete." in out.out
+    assert "left in place" in out.err
+    assert listing(d) == ["x", "y"] and listing(logs) == [] and fake_mmchattr.calls() == []

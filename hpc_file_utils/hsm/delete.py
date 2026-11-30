@@ -295,11 +295,12 @@ def summary_lines(plan, targets, lk, by_tape, unknown):
              + (f", plus {report.plural(plan.others, 'link or special', 'links and specials')}"
                 if plan.others else ""),
              f"  Data:  {report.human_bytes(plan.ondisk_bytes)} On Disk "
-             f"[{report.human_bytes(sum(b.values()))} True Size; "
-             f"{report.human_bytes(b['offline'] + b['premigrated'])} on tape in "
-             f"{report.plural(plan.tape_copies, 'copy', 'copies')}]",
-             f"  Directories: {len(set(plan.dirs) - targets.keep):,} to remove"
-             + (f" (kept, emptied: {', '.join(sorted(targets.keep))})" if targets.keep else "")]
+             f"[{report.human_bytes(sum(b.values()))} True Size"
+             + (f"; {report.human_bytes(b['offline'] + b['premigrated'])} on tape in "
+                f"{report.plural(plan.tape_copies, 'copy', 'copies')}]" if plan.tape_copies
+                else "]"),
+             f"  Directories: {len(set(plan.dirs) - targets.keep):,}, removed once empty"
+             + (f" (kept: {', '.join(sorted(targets.keep))})" if targets.keep else "")]
     if plan.keys or plan.not_gpfs:
         if by_tape:
             lines.append(_tape_bytes_line(by_tape, "frees"))
@@ -613,6 +614,9 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
         if totals_errors:
             warnings.append(f"{report.plural(totals_errors, 'entry', 'entries')} could not be "
                             "examined (or are on another file system); left in place")
+        if plan.not_writable or plan.skipped_newline:
+            warnings.append("some files are left in place (see Skipped above), so their "
+                            "directories stay")
         for w in warnings:
             note(f"  warning: {w}")
         rec.update(files=dict(plan.files), bytes=dict(plan.bytes), ondisk_bytes=plan.ondisk_bytes,
@@ -632,7 +636,7 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
             ctx.print("Dry run: nothing deleted.")
             rec["result"] = "dry run"
             return 0
-        if not plan.count and not plan.dirs:
+        if not plan.count:
             ctx.print("  Nothing to delete.")
             rec["result"] = "nothing to delete"
             return 0

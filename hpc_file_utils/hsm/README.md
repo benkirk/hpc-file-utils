@@ -203,7 +203,7 @@ stops when it says anything else or cannot run. `--dry-run` only warns.
 glade_hsm2 delete (delete): '/glade/campaign/<lab>/<proj>/COLD_STORAGE/old_runs'
   Files: 4,031 [3,900 Offline, 0 Premigrated, 131 On Disk]
   Data:  2.10 GiB On Disk [51.30 TiB True Size; 51.29 TiB on tape in 7,800 copies]
-  Directories: 57 to remove
+  Directories: 57, removed once empty
   Tapes: frees 102.58 TiB on 14 tapes (1454 9.10 TiB, 1133 9.10 TiB, ...), reclaimable after the HSM admins' next reconcile and reclaim
   Tapes: 12 files migrated since the 2026-12-06 scan: tapes unknown (the manifest names them by inode and generation)
 This deletes 4,031 files for good. Type the number of files to delete (4,031): 4031
