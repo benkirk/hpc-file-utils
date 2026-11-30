@@ -300,6 +300,13 @@ hpc_file_utils/hsm/
    - Give csgteam the symlink commands for both hosts; the user runs them.
 
 ## Future feature (not in these phases): remove migrated files without a recall
+**Built as Phase 4, `glade_hsm2 delete`** (2026-11-29): see the delete section of
+[hpc_file_utils/hsm/README.md](../hpc_file_utils/hsm/README.md) and the record
+[hsm-delete-tape-space.md](hsm-delete-tape-space.md), which answers the tape-space question
+below. The name became `delete`, and the guard rails are a typed count (no `-f`),
+`--dry-run` and `--yes-delete N`. Whether it is allowed is the HSM admins' call before it is
+deployed. The plan as first written follows.
+
 The user's idea (2026-11-27): the same immutability clearing would let users delete
 COLD_STORAGE data, including offline files, without recalling it first. Today the docs say
 "contact support; system engineers can remove files without a recall." The flow would be:

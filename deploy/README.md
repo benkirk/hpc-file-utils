@@ -135,6 +135,13 @@ Each host's `previous-<host>` is kept by `make prune`, so a rollback always has 
 - **The scan scripts** use it when `HFU_ROOT` is set where they are submitted; otherwise they
   use the checkout they are in.
 
+- **The weekly tape index** for `glade_hsm2 delete`: a csgteam crontab line on one host, on
+  Sunday after the metadata scans are complete (they are done by about 09:00), for example
+  `30 9 * * 0 <install>/current-derecho/conda-env-derecho/bin/glade_hsm2 tapeindex >> <log> 2>&1`.
+  It writes `<install>/tape-index/` (world-readable; `make prune` removes only builds), reads
+  every scan once (about 30 minutes) and refuses incomplete scans, so a later rerun is safe.
+  `mkdir -m 755 <install>/tape-index` once before its first run.
+
 ## Not here yet
 
 - Nothing runs `make update` on a schedule; a person runs it on each host.
