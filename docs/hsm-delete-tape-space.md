@@ -188,4 +188,7 @@ day's scan). Then `glade_hsm2 delete --yes-delete 1`, with `log_dir` on scratch:
 immutability, unlinked the file and exited 0 in 5 s. It left a manifest (mode 600) with the
 file's state, size, inode, generation, copies and `- -` for the tapes, and a log (mode 644)
 with the counts, in `log_dir`, and nothing else. The other files in the directory were
-untouched. Before and right after, the service's status showed no recall task.
+untouched. Before and right after, the service's status showed no recall task, and
+40 minutes later still none. This ran the code before the review's fixes, which unlinked by
+full path; the next delete is the first on GPFS to unlink through the checked directory's
+descriptor.
