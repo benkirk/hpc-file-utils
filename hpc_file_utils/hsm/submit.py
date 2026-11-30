@@ -24,7 +24,8 @@ class RecallList:
     """The list of a recall request, built under a dot-name in log_dir (.recall-XXXXXXXX,
     mode 600: the service picks up only *.filelist), one path per line. recall also keeps
     the files it will make writable itself in one (prefix=".immutable-"), read back with
-    iter_list().
+    iter_list(); delete keeps its work list (".delete-") and its manifest (".delete-man-")
+    in one too, through add_lines().
 
     add() is thread-safe and returns how many paths it wrote. Paths that contain a newline cannot be written to a
     one-path-per-line list; they are skipped and counted (skipped_newline). Used as a
@@ -54,6 +55,15 @@ class RecallList:
             self.count += len(data)
             self.skipped_newline += skipped
         return len(data)
+
+    def add_lines(self, lines):
+        """Write pre-formatted lines (delete's records, path last, newline-free: the caller
+        checks), thread-safe; returns how many."""
+        data = b"".join(ln.encode("utf-8", "surrogateescape") + b"\n" for ln in lines)
+        with self._lock:
+            self._f.write(data)
+            self.count += len(lines)
+        return len(lines)
 
     def close(self):
         """Flush the list to disk (before it is renamed into place)."""

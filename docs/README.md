@@ -33,6 +33,7 @@ Each tool's `--help` lists its options with their defaults.
 | [walk-changelog.md](walk-changelog.md) | Every change to the walk tools, sprint by sprint, with the measurements each was judged by |
 | [walk-tail-4F.md](walk-tail-4F.md) | The investigation of walksync's late-walk tail on the 4F copy, its fixes, and the slow verification sample |
 | [phase3.5-results.md](phase3.5-results.md) | Measurements of the load balancing at up to 384 ranks; also the description of the production scan configuration |
+| [hsm-delete-tape-space.md](hsm-delete-tape-space.md) | Deleting migrated data without a recall: what happens on tape, where a user can see a file's tapes, how rare tape rows are, why a weekly tape index, and the Step 0 tests on GLADE |
 | [UNPLANNED_CITY_LEDGER.md](UNPLANNED_CITY_LEDGER.md) | Each retrospective sweep for duplication and drift: what it read, what landed, what was dropped, what is open |
 
 ## Working in the repository with Claude

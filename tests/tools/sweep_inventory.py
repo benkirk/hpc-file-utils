@@ -130,7 +130,8 @@ TWINS = (
     ("shared install path", (
         ("sync/pairs.sh", r'setting hfu_root "(/[^"$]+?)/current-'),
         ("sync/README.md", r"\| `hfu_root` \| `(/\S+?)/current-"),
-        ("deploy/README.md", r"`(/glade/u/apps/opt/[\w-]+)`"))),
+        ("deploy/README.md", r"`(/glade/u/apps/opt/[\w-]+)`"),
+        (HSM + "settings.py", r'^DEFAULT_TAPE_INDEX_DIR = "(/[^"]+?)/tape-index"'))),
 )
 # tool-lists: every place that names the console scripts, against pyproject.toml's
 # [project.scripts]. (list, files, a pattern whose group 1 is one name or a run of names, the

@@ -62,6 +62,7 @@ def test_exact_stat_x_matches_lstat(libs):
         h = exact.head
         assert (a.mode, a.nlink, a.uid, h.ia_gid, h.ia_inode) == \
             (st.st_mode, st.st_nlink, st.st_uid, st.st_gid, st.st_ino), p
+        assert (a.ino, a.gen) == (h.ia_inode, h.ia_gen) and a.gen >= 0, p
         assert h.ia_mode & MODE_BITS == st.st_mode, p     # GPFS may set bits above these
         assert (a.size, a.blocks, h.ia_mtime.tv_sec) == \
             (st.st_size, st.st_blocks, int(st.st_mtime)), p
@@ -73,6 +74,7 @@ def test_lite_flags_and_identity_match_exact(libs):
         e, li = exact(p), lite(p)
         assert (li.mode, li.nlink, li.uid, li.winflags) == (e.mode, e.nlink, e.uid, e.winflags), p
         assert lite.head.ia_inode == exact.head.ia_inode, p
+        assert (li.ino, li.gen) == (e.ino, e.gen), p     # delete joins tapes on these
 
 
 def test_offline_files_look_offline_to_the_heuristic_too(libs):

@@ -54,6 +54,27 @@ service status is in the world-readable `/glade/u/CS_HSM/hsm.status`.
   The current scanner counts files by apparent size > ~100 MiB, so it over-counts
   compressed and hard-linked files.
 
+## Deleting migrated data, and tape space
+
+The bash tool has no delete; users asked support. `glade_hsm2 delete` (Phase 4) does it in
+user space ([hpc_file_utils/hsm/README.md](../../hpc_file_utils/hsm/README.md), delete).
+The facts it rests on are in
+[docs/hsm-delete-tape-space.md](../../docs/hsm-delete-tape-space.md):
+
+- **Unlinking a migrated stub recalls nothing.** The HSM (IBM Storage Archive EE) is not told
+  of deletions; the tape copies stay until a **reconcile** (by default it updates EE's
+  metadata, so a tape's Reclaimable% is right) and a **reclaim** (copies a tape's live files
+  elsewhere and reformats it), both root's. The service's scripts run neither today.
+- **Never delete migrated files while a snapshot exists:** the HSM recalls them all.
+  Reconcile takes a temporary snapshot of its own.
+- **Tapes are named by (inode, generation):** each copy is `.LTFSEE_DATA/CLID-FSID-IGEN-INO`.
+  A user cannot read a file's tapes (the `dmapi.IBMTPS` attribute is hidden), but the
+  storage group's weekly metadata scans carry `tape0`/`tape1` per file, and the scans run
+  before that Sunday's migration, so a file's tapes appear a week after it migrates.
+- **What a delete leaves for root:** a `delete-*.manifest` per delete in the request
+  directory (state, size, inode, generation, copies, tapes, path per file), and a `.log` with
+  the bytes freed per tape, so a reconcile and reclaim can target those tapes.
+
 ## Offline detection
 
 GPFS keeps Windows-style attribute flags per inode (`gpfs_winattr_t`, `gpfs.h`):

@@ -11,8 +11,8 @@ MiB = 1024 * 1024
 
 
 class FakeGpfs:
-    """Stands in for load_gpfs()'s callable: {path: (size, blocks, winflags[, nlink])};
-    any other path raises EINVAL, as gpfs_stat_x does off GPFS."""
+    """Stands in for load_gpfs()'s callable: {path: (size, blocks, winflags[, nlink[, ino,
+    gen]])}; any other path raises EINVAL, as gpfs_stat_x does off GPFS."""
 
     def __init__(self, table):
         self.table = table
@@ -22,7 +22,8 @@ class FakeGpfs:
             raise OSError(errno.EINVAL, "Invalid argument", path)
         size, blocks, flags, *rest = self.table[path]
         nlink = rest[0] if rest else 1
-        return GpfsAttrs(stat.S_IFREG | 0o644, nlink, size, blocks, flags, 0)
+        ino, gen = rest[1:3] if len(rest) >= 3 else (0, -1)
+        return GpfsAttrs(stat.S_IFREG | 0o644, nlink, size, blocks, flags, 0, -1, ino, gen)
 
 
 def sparse(path, size):
