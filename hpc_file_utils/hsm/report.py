@@ -183,7 +183,7 @@ def request_lines(reqs, path, progress=None, now=None, verbose=False):
             out.append(head + state)
             if r.log_path in (progress or {}):
                 back, listed = progress[r.log_path]
-                out.append(f"            {back:,} of {listed:,} requested files under this path are back on disk")
+                out.append(f"            {back:,} of {listed:,} requested files under this path are on disk")
             if r.state == COMPLETE and r.summary and not verbose:
                 for s in r.summary:
                     if s.startswith("Total Files") or s.startswith("Total Data"):

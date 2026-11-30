@@ -20,6 +20,8 @@ DEFAULT_ROOTS = "/glade/campaign/ /gpfs/csfs1/"
 DEFAULT_STATUS_FILE = "/glade/u/CS_HSM/hsm.status"
 DEFAULT_LIBGPFS = "/usr/lpp/mmfs/lib/libgpfs.so"
 DEFAULT_TTY = "/dev/tty"
+DEFAULT_MMCHATTR = "/usr/lpp/mmfs/bin/mmchattr"
+DEFAULT_CLEAR_JOBS = 8
 DEFAULT_BLOCKSIZE = 512
 DEFAULT_THRESHOLD = 100 * MiB - 10
 
@@ -40,6 +42,13 @@ SETTINGS = (
     Setting("GLADE_HSM_LIBGPFS", f"`{DEFAULT_LIBGPFS}`", "where libgpfs is"),
     Setting("GLADE_HSM_TTY", f"`{DEFAULT_TTY}`",
             "where the y/n answer is read from (tests point it at a file)"),
+    Setting("GLADE_HSM_LOCAL_IMMUTABLE", "1",
+            "`0`: recall leaves every resident immutable file to the HSM service, as "
+            "`--no-local-immutable` does"),
+    Setting("GLADE_HSM_MMCHATTR", f"`{DEFAULT_MMCHATTR}`",
+            "the mmchattr recall runs to make resident files writable"),
+    Setting("GLADE_HSM_CLEAR_JOBS", f"{DEFAULT_CLEAR_JOBS}",
+            "mmchattr calls recall runs at once (batches of 200 files)"),
     Setting("GPFS_BLOCKSIZE", f"{DEFAULT_BLOCKSIZE}",
             "bytes per allocated block, as in bash"),
     Setting("HSM_THRESHOLD_SIZE_CHECK", "100 MiB − 10",
@@ -69,6 +78,20 @@ def libgpfs_path():
 
 def tty_path():
     return os.environ.get("GLADE_HSM_TTY", DEFAULT_TTY)
+
+
+def local_immutable():
+    """False when GLADE_HSM_LOCAL_IMMUTABLE is 0 (or no, off, false)."""
+    v = os.environ.get("GLADE_HSM_LOCAL_IMMUTABLE", "1").strip().lower()
+    return v not in ("0", "no", "off", "false")
+
+
+def mmchattr_path():
+    return os.environ.get("GLADE_HSM_MMCHATTR", DEFAULT_MMCHATTR)
+
+
+def clear_jobs():
+    return int(os.environ.get("GLADE_HSM_CLEAR_JOBS", DEFAULT_CLEAR_JOBS))
 
 
 def blocksize():

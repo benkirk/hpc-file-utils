@@ -216,6 +216,48 @@ def test_offline_sink_gets_what_collect_offline_keeps(tmp_path, threads, monkeyp
     assert sorted(got) == sorted(t.offline_paths) == sorted(want)
 
 
+@pytest.mark.parametrize("threads", [1, 4, 16])
+def test_resident_sink_gets_every_other_counted_file(tmp_path, threads, monkeypatch):
+    """Phase 3: (path, FileInfo) for each counted file that is not offline, beside
+    offline_sink's paths; with readable_only, files skipped as unreadable go to neither."""
+    import threading
+    from hpc_file_utils.hsm import scan as scan_mod
+    monkeypatch.setattr(scan_mod, "BATCH", 3)
+    root = tmp_path.resolve()
+    offline, resident = [], []
+    for d in range(5):
+        (root / f"d{d}").mkdir()
+        for f in range(7):
+            offline.append(sparse(root / f"d{d}" / f"off{f}", 200 * MiB))
+            resident.append(real(root / f"d{d}" / f"small{f}", 1))
+    os.symlink("d0/small0", root / "link")                 # not counted: in neither
+    got_off, got_res, lock = [], [], threading.Lock()
+
+    def off_sink(paths):
+        with lock:
+            got_off.extend(paths)
+
+    def res_sink(pairs):
+        with lock:
+            got_res.extend(pairs)
+
+    t = scan(str(root), threads=threads, offline_sink=off_sink, resident_sink=res_sink)
+    assert sorted(got_off) == sorted(offline)
+    assert sorted(p for p, _ in got_res) == sorted(resident)
+    assert all(info.state == "on disk" and info.true_bytes == 1 for _, info in got_res)
+    assert t.files == len(offline) + len(resident)
+
+
+def test_resident_sink_carries_the_readonly_flag(tmp_path):
+    root = tmp_path.resolve()
+    a, b = real(root / "a", 1), real(root / "b", 1)
+    c = real(root / "c", 1)                                # not in the table: heuristic
+    fake = FakeGpfs({a: (1, 8, WINATTR_READONLY), b: (1, 8, 0)})
+    got = []
+    scan(str(root), threads=2, gpfs=fake, resident_sink=got.extend)
+    assert {p: info.readonly for p, info in got} == {a: True, b: False, c: None}
+
+
 @pytest.mark.parametrize("threads", [1, 3])
 def test_a_failing_sink_past_the_bound_aborts_the_scan(tmp_path, monkeypatch, threads):
     """#40 review F1: a write error on the recall list while the lister classifies its own

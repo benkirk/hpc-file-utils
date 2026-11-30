@@ -1,6 +1,7 @@
 """glade_hsm2: the Python glade_hsm (console script, see [project.scripts]).
 
-Implemented: status, inspect (read-only) and recall; migrate still points at the bash
+Implemented: status, inspect (read-only) and recall (which also makes resident immutable
+files writable); migrate still points at the bash
 glade_hsm. See hpc_file_utils/hsm/README.md.
 """
 
@@ -64,9 +65,12 @@ Usage: {PROG} recall <dirname(s)> <filename(s)>
    for 7 days, after which they will be re-migrated at the next scheduled interval.
    To permanently extract a file/directory from HSM, manually mv outside of "/COLD_STORAGE/".
 
-  Each directory is its own request; the file arguments together make one. Only offline
-  files are requested, and only after you answer y or Y (-f/--force: without asking).
-  Recalls normally start within about 30 minutes; follow them with {PROG} status.
+  Each directory is its own request; the file arguments together make one, after you
+  answer y or Y (-f/--force: without asking). Offline files go to the HSM service.
+  Immutable files already on disk that you can write are made writable at once (with the
+  same 7 days); the HSM service clears the rest. --no-local-immutable leaves them all to
+  the service. Recalls normally start within about 30 minutes; follow them with
+  {PROG} status.
 """,
     "status": f"""\
 Usage: {PROG} status <dirname(s)> <filename(s)>
@@ -74,7 +78,7 @@ Usage: {PROG} status <dirname(s)> <filename(s)>
   Summarizes the on-disk and total volume consumed by <dirname(s)>, where each file
   stands with the HSM (offline, recalled, waiting for migration, staying on disk), and
   the state of any recall or migrate requests for them from the last 31 days: queued,
-  in progress (with how many requested files are back on disk), or complete.
+  in progress (with how many requested files are on disk), or complete.
   Ends with the HSM service's own status.
 
   Example:
@@ -137,6 +141,9 @@ def build_parser():
     common.add_argument("--readable", action="store_true",
                         help="count only files you can read, like find -readable and the bash "
                              "glade_hsm (slower: one more metadata call per file you do not own)")
+    common.add_argument("--no-local-immutable", action="store_true",
+                        help="recall: let the HSM service clear every resident immutable file, "
+                             "even those you could make writable now")
     common.add_argument("-v", "--verbose", action="store_true",
                         help="more detail: request logs, scan statistics, service status")
     common.add_argument("--json", action="store_true",
@@ -190,7 +197,8 @@ def main(argv=None):
         if args.mode == "recall":
             previous = _exit_on_signals()
             try:
-                rc = rc_.do_recall(ctx, targets, force=args.force)
+                rc = rc_.do_recall(ctx, targets, force=args.force,
+                                   local_immutable=False if args.no_local_immutable else None)
             finally:
                 _restore_signals(previous)
         elif args.mode == "status":

@@ -102,7 +102,7 @@ def test_status_dir_totals_requests_and_service(capsys, cold, tmp_path):
     assert f"'{run1}' HSM status:" in out
     assert "Total Files: 3 [1 Offline]" in out
     assert "in progress for" in out
-    assert "1 of 2 requested files under this path are back on disk" in out
+    assert "1 of 2 requested files under this path are on disk" in out
     assert "HSM service (2026-11-01 06:38)" in out
     assert "service's status is" in out           # the sample is old: flagged as stale
 

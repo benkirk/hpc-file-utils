@@ -8,16 +8,20 @@ tool stays the default until it is switched over. The plan and the compatibility
 in [docs/HANDOFF-glade-hsm2.md](../../docs/HANDOFF-glade-hsm2.md). How the service consumes
 requests is in [tools/glade_hsm/NOTES.md](../../tools/glade_hsm/NOTES.md).
 
-**Status:** `status`, `inspect` (read-only, Phase 1) and `recall` (Phase 2). `migrate`
-prints a pointer to the bash tool and exits 2.
+**Status:** `status`, `inspect` (read-only, Phase 1) and `recall` (Phase 2), which also
+makes the resident files of a recalled tree writable (Phase 3). `migrate` prints a pointer
+to the bash tool and exits 2.
 
 ## Usage
 
 ```
 glade_hsm2 status  <dir(s)> <file(s)>    where data under COLD_STORAGE stands, and its requests
 glade_hsm2 inspect <dir(s)>              how much of a tree the HSM would move to tape
-glade_hsm2 recall  <dir(s)> <file(s)>    ask for offline files to be brought back from tape
+glade_hsm2 recall  <dir(s)> <file(s)>    ask for offline files to be brought back from tape,
+                                         and make the immutable files on disk writable
   -f, --force   recall: do not ask for confirmation
+  --no-local-immutable
+                recall: leave every immutable file to the HSM service (see recall)
   --threads N   scanner threads (default 16)
   --readable    count only files you can read, as bash glade_hsm does (find -readable); slower
   -v            more detail: each request's log, scan statistics, the service's full status
@@ -39,7 +43,7 @@ For a directory it prints:
     52 files not yet immutable (made immutable at the next weekly migration, ...)
   Requests (last 31 days):
     recall  2026-11-11 15:56  someone (this path): in progress for 3h12m (since 2026-11-11 15:57)
-            1,204 of 3,900 requested files under this path are back on disk
+            1,204 of 3,900 requested files under this path are on disk
     recall  2026-10-02 09:10  someone (parent '/glade/campaign/<lab>/<proj>/COLD_STORAGE'): complete 2026-10-02 10:41
             Total Files (disk/tape): 4,031 (4,031 / 4,031)
     migrate 2026-09-30 14:02  someone: moved here from '/glade/campaign/<lab>/<proj>/run1'
@@ -61,8 +65,9 @@ For a directory it prints:
   or its `completed/` subdirectory, for this path, a parent of it or a subdirectory. A recall
   is *queued* until the service picks it up (it checks about every 30 minutes), then *in
   progress*, then *complete* with the service's summary. For your own in-progress requests
-  (only the owner can read a request's file list), the count of requested files already back
-  on disk shows how far the recall has got.
+  (only the owner can read a request's file list), the count of requested files on disk
+  shows how far the recall has got. A list can hold files that were never offline
+  (immutable files the service clears, see recall), and those count as on disk.
 - **HSM service**: from the service's status file, flagged if that file is more than 2 hours
   old.
 
@@ -75,27 +80,52 @@ migration would move if the tree were under `COLD_STORAGE`, by the rule above.
 
 ## recall
 
-`recall` asks the HSM service to bring offline (migrated) files back from tape. As with the
-bash tool:
+`recall` asks the HSM service to bring offline (migrated) files back from tape, and makes
+the files of the tree writable again. As with the bash tool:
 
-- **Each directory is one request** for every offline file under it, after one
-  confirmation. The file arguments together make one more request, for the offline files
-  among them.
+- **Each directory is one request**, after one confirmation. The file arguments together
+  make one more request.
 - Only paths under a `COLD_STORAGE*` directory count. Others are skipped, with a note.
 - The question is read from `GLADE_HSM_TTY` (default `/dev/tty`): only `y` or `Y` goes
   ahead, and `-f`/`--force` skips it.
-- Nothing is written when you decline or when nothing is offline.
+- Nothing is written, and nothing changed, when you decline or when there is nothing to do.
+
+**Which files.** Every regular file under the directory counts, readable or not, as in bash
+(`find -type f`); `--readable` is ignored.
+- **Offline files** go in the request; the service recalls them as root and then clears
+  their immutability.
+- **Resident files that are immutable** (the weekly migration makes every file under
+  `COLD_STORAGE*` immutable, small files included) are new in glade_hsm2; bash leaves them
+  immutable. Those you can write (your own files with the owner write bit, or any file
+  `access(W_OK)` allows) are made writable at once, after you answer `y`, with
+  `mmchattr -E <now> -i no`: the service's own convention, which starts the same 7-day
+  window before the weekly migration locks them again. The rest go in the request, and the
+  service clears them. Without libgpfs (off GPFS) whether a file is immutable is not known,
+  so every resident file counts.
+- **`--no-local-immutable`** (or `GLADE_HSM_LOCAL_IMMUTABLE=0`) puts every immutable file in
+  the request for the service instead. If `mmchattr` cannot be run (`GLADE_HSM_MMCHATTR`), or
+  its first batch clears nothing, the same happens with a warning.
+- Premigrated files (already back on disk) are not requested unless they are immutable.
+
+When nothing is left for the service (everything resident, all made writable here), no
+request is written. When nothing is offline but some immutable files are not yours to
+change, a request is written for those.
 
 ```
 '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1' recall:
   Total Files: 4,031 [3,900 Offline]
   Total Data:  1.20 TiB On Disk [51.60 TiB True Size, Accounting for Compression & HSM]
   Recall Volume: 51.30 TiB
-Recall 3,900 offline files (51.30 TiB) under '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1'? (y/n) y
+  Resident Immutable: 131 files (120 you can make writable now, 11 for the HSM service)
+Recall 3,900 offline files (51.30 TiB) and make 131 resident files writable under '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1'? (y/n) y
+  making 120 files writable ...
+  Made writable: 120 files
   Requested: /glade/u/CS_HSM/requests/recall-<user>-1f0c2e9a7b3d4c55-2026-11-28@10:02:11.log
     2026-11-28@10:02:11: <user> initiated '/glade/campaign/<lab>/<proj>/COLD_STORAGE/run1' recall request
     2026-11-28@10:02:11: requested file list: '/glade/u/CS_HSM/requests/recall-<user>-1f0c2e9a7b3d4c55-2026-11-28@10:02:11.filelist'
     2026-11-28@10:02:11: glade_hsm2: 3,900 offline files, 51.30 TiB
+    2026-11-28@10:02:11: glade_hsm2: 120 resident files made writable here (-E 2026-11-28@10:02:11)
+    2026-11-28@10:02:11: glade_hsm2: 11 resident immutable files listed for the HSM service
 
 Recalls normally start within about 30 minutes of a request; follow them with: glade_hsm2 status <path>
 ```
@@ -108,15 +138,30 @@ Recalls normally start within about 30 minutes of a request; follow them with: g
   bash's own label, which bash `status` searches for. A file request is labelled by the
   hash of its sorted list.
 - The list is built while scanning under a dot-name (`.recall-XXXXXXXX`), which the service
-  ignores, and removed again if you decline, it fails, or you interrupt it (Ctrl-C, a
-  hang-up or a terminate signal).
-- On `y` the `.log` is written first, then the list is renamed to `.filelist`. The service
-  picks up only `*.filelist`, appends its status lines to the matching `.log`, and then
-  moves both to `completed/`, which needs the `.log` to exist.
+  ignores, and so is the list of files to make writable (`.immutable-XXXXXXXX`). Both are
+  removed again if you decline, it fails, or you interrupt it (Ctrl-C, a hang-up or a
+  terminate signal).
+- On `y` the files are made writable first, then the `.log` is written, then the list is
+  renamed to `.filelist`. The service picks up only `*.filelist`, appends its status lines
+  to the matching `.log`, and then moves both to `completed/`, which needs the `.log` to
+  exist. An interrupt while files are being made writable leaves those already done
+  writable (with their 7 days) and writes no request.
 
-**Which files.** Every regular file under the directory counts, readable or not, as in bash
-(`find -type f`); `--readable` is ignored. The root service does the recall. Premigrated
-files (already back on disk) are not requested.
+**How making files writable works** (`immutable.py`). `mmchattr` runs in batches of 200
+paths (argv lists, no shell, a timeout each): the first batch alone, which decides whether to
+go on, then `GLADE_HSM_CLEAR_JOBS` (8) at once. It carries on past a file it cannot change
+and names it on stderr; with libgpfs the READONLY flag of a failed batch's files is re-read
+instead, and that is the truth. Those files go in the request, which is written only after
+the clear, so it holds them. Measured on a Derecho login node (4,000 files, 2 runs each):
+
+| calls at once | 1 | 2 | 4 | 8 | 16 |
+|---|--:|--:|--:|--:|--:|
+| seconds | 6.7, 6.9 | 4.9, 4.1 | 2.6, 2.2 | 1.50, 1.45 | 0.96, 0.94 |
+| per million files | 28 min | 19 min | 10 min | 6 min | 4 min |
+
+The service's own `-E` reads back as nothing a user can see
+(`mmlsattr`, the expiration-time `gpfs_fcntl` getter), but the 2026-11-29 weekly run left
+files with a user's `-E <now>` out of its re-lock lists, as it does for the service's.
 
 ## Environment
 
@@ -132,6 +177,9 @@ two heuristic knobs once, as it starts). This table is its `SETTINGS`;
 | `GLADE_HSM_NO_GPFS` | unset | set: ignore libgpfs, use the size heuristic only |
 | `GLADE_HSM_LIBGPFS` | `/usr/lpp/mmfs/lib/libgpfs.so` | where libgpfs is |
 | `GLADE_HSM_TTY` | `/dev/tty` | where the y/n answer is read from (tests point it at a file) |
+| `GLADE_HSM_LOCAL_IMMUTABLE` | 1 | `0`: recall leaves every resident immutable file to the HSM service, as `--no-local-immutable` does |
+| `GLADE_HSM_MMCHATTR` | `/usr/lpp/mmfs/bin/mmchattr` | the mmchattr recall runs to make resident files writable |
+| `GLADE_HSM_CLEAR_JOBS` | 8 | mmchattr calls recall runs at once (batches of 200 files) |
 | `GPFS_BLOCKSIZE` | 512 | bytes per allocated block, as in bash |
 | `HSM_THRESHOLD_SIZE_CHECK` | 100 MiB − 10 | the size heuristic's threshold in bytes, as in bash |
 
@@ -186,7 +234,7 @@ differences in what people see:
 10. **New options**: `--threads`, `--readable`, `-v`, `--json`.
 
 `recall` (Phase 2). Requests are processed exactly like bash's: the service recalls the same
-files, and bash `status` finds the requests. Differences:
+offline files, and bash `status` finds the requests. Differences:
 
 11. **The prompt says what it will request**: the number of offline files, their size and
     the directory. It goes to stderr; bash printed a bare question on stdout.
@@ -213,6 +261,24 @@ files, and bash `status` finds the requests. Differences:
     ACL on the request directory would give; bash's log follows the umask.
 20. **The user name** comes from the password database; bash uses `$USER`.
 
+`recall` and immutability (Phase 3):
+
+21. **Resident immutable files are made writable**: those you can write at once, here; the
+    rest by the service, through the request. bash leaves every never-migrated file of a
+    recalled tree immutable (the "Known gap" in `tools/glade_hsm/NOTES.md`). So parity with
+    bash holds for the offline files only: bash's list is a subset of glade_hsm2's, equal
+    when every immutable file was made writable here.
+22. **A request can hold files that are not offline**, and **a request is written when
+    nothing is offline** but immutable files are not yours to change. When everything left
+    was made writable here, no request is written.
+23. **`--no-local-immutable`** (or `GLADE_HSM_LOCAL_IMMUTABLE=0`) lists every immutable file
+    for the service, changing nothing here.
+24. **The prompt and the `.log` count both kinds**: "Recall N offline files (size) and make M
+    resident files writable", and `.log` lines for the files made writable here (with the
+    `-E` time) and those listed for the service.
+25. **`status` says "on disk"** for a request's progress, not "back on disk", since a list
+    can hold files that were never offline.
+
 ## Tests
 
 - `pytest hpc_file_utils/hsm/tests` runs the unit tests anywhere: no GPFS, no `/glade`.
@@ -231,6 +297,15 @@ files, and bash `status` finds the requests. Differences:
   - that `-f` needs no terminal;
   - that each tool's `status` finds the other's request, also after a simulated completion
     and move to `completed/`. The bash `status` part needs GNU find.
+- `test_immutable.py` runs `clear_immutable()` with a fake runner. The recall tests and
+  `glade_hsm2_recall_test.sh` use `fake_mmchattr.sh`, and the `env` fixture points
+  `GLADE_HSM_MMCHATTR` at nothing, so no test runs the real one. The shell test checks that
+  glade_hsm2's list equals bash's when the fake made every resident file writable, and that
+  with `GLADE_HSM_LOCAL_IMMUTABLE=0` it is bash's plus exactly the resident regular files.
+- `test_immutable_site.py` (`pytest -m site`, a write test: only with
+  `HFU_SITE_WRITE_TESTS=1` and `HFU_HSM_WRITE_DIR`, a writable GPFS directory outside
+  `COLD_STORAGE*`) locks a file it makes, clears it with the real mmchattr, checks the
+  READONLY flag and removes the file.
 - `test_gpfs_site.py` (`pytest -m site`, GLADE only, read-only) compares the real
   `gpfs_stat_x` with `lstat` field by field on campaign files. It pins the struct layout,
   and it found that `ia_mode` can carry a GPFS bit above the POSIX mode (masked off now).

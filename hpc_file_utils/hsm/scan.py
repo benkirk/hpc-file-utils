@@ -157,7 +157,8 @@ class _Queue:
                 self.cond.notify_all()
 
 
-def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offline_sink=None):
+def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offline_sink=None,
+            resident_sink=None):
     """Take directories and file batches until none are left.
 
     A directory is listed by one thread; its subdirectories go back on the queue, and its
@@ -165,8 +166,9 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
     stat'ed by every thread (the stat, ~0.5 ms cold, is the cost; the listing is ~15 us).
     When enough batches already wait, the lister classifies its batch itself (_Queue).
 
-    offline_sink, if given, is called with each batch's offline (migrated) paths, from
-    this thread: it must be thread-safe.
+    offline_sink, if given, is called with each batch's offline (migrated) paths, and
+    resident_sink with (path, FileInfo) for each of the batch's other counted files, from
+    this thread: they must be thread-safe.
 
     An unexpected exception (not an OSError about one file or directory) is recorded in
     failures and the worker carries on, so the walk still terminates; scan() then raises
@@ -178,6 +180,7 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
 
     def classify_files(paths):
         offline = [] if offline_sink is not None else None
+        resident = [] if resident_sink is not None else None
         for p in paths:
             try:
                 info = classify(p, gpfs, k)
@@ -200,8 +203,12 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
                     totals.offline_paths.append(p)
                 if offline is not None:
                     offline.append(p)
+            elif resident is not None:
+                resident.append((p, info))
         if offline:
             offline_sink(offline)
+        if resident:
+            resident_sink(resident)
 
     def unreadable(d, exc):
         totals.unreadable_dirs += 1
@@ -263,12 +270,14 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
 
 
 def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False,
-         progress=None, progress_interval=10.0, offline_sink=None):
+         progress=None, progress_interval=10.0, offline_sink=None, resident_sink=None):
     """Totals for the tree under root (a directory).
 
     collect_offline keeps the offline (migrated) paths in Totals.offline_paths;
     offline_sink, a thread-safe callable, is instead handed them a batch at a time as
-    they are found (recall streams them into its request list this way).
+    they are found (recall streams them into its request list this way). resident_sink,
+    also thread-safe, is handed (path, FileInfo) for every other counted file, a batch at a
+    time (recall sorts out the immutable ones).
 
     progress, if given, is called with the running Totals-in-progress (files, offline,
     ondisk_bytes, elapsed seconds) every progress_interval seconds from a helper thread.
@@ -285,7 +294,7 @@ def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False
     failures = []
     workers = [threading.Thread(target=_worker, daemon=True,
                                 args=(queue, p, gpfs, readable_only, collect_offline, failures,
-                                      offline_sink))
+                                      offline_sink, resident_sink))
                for p in parts]
     for w in workers:
         w.start()
