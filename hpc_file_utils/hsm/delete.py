@@ -21,7 +21,9 @@ Order of work, nothing touched before the confirmation:
   7. rmdir deepest first (a COLD_STORAGE* directory given as a target is kept);
   8. delete-<user>-<label>-<ts>.log (644) and .manifest (600) in log_dir. Never a
      .filelist: the service would recall it.
-An interrupt or a snapshot stops the queued work and still writes the manifest of what went.
+An interrupt or a snapshot stops the queued work and still writes the manifest of what went;
+once anything is unlinked, the manifest is never discarded (kept under its dot-name if the
+log cannot be written or a second interrupt cuts that short).
 """
 
 import errno
@@ -674,7 +676,7 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
     rec = {"type": "delete", "targets": targets.paths, "dry_run": dry_run}
     ctx.records.append(rec)
     work = RecallList(ctx.log_dir, prefix=".delete-")
-    manifest = None
+    manifest = run = None
     try:
         plan = Plan(work)
         totals_files = totals_unreadable = totals_errors = 0
@@ -795,6 +797,13 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
     finally:
         work.discard()
         if manifest is not None:
+            if run is not None and run.removed and not manifest.committed:
+                # a second interrupt (or anything else) cut finalize short: files are gone,
+                # so their record stays, under its dot-name
+                manifest.committed = True
+                if os.path.lexists(manifest.path):
+                    note(f"{PROG} delete: stopped before the delete log was written; the "
+                         f"manifest of what was deleted is kept as {manifest.path}")
             manifest.discard()
 
 

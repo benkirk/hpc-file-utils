@@ -324,6 +324,38 @@ def test_a_directory_replaced_while_the_prompt_waits_is_left(cold, monkeypatch, 
     assert not (run / "a.txt").exists() and not (run / "big.dat").exists()
 
 
+def test_a_second_interrupt_in_the_log_write_keeps_the_manifest(cold, monkeypatch, capsys):
+    """The first interrupt in chunk 2, the second while the delete log is written: the
+    files already gone keep their record, under the manifest's dot-name."""
+    camp, logs, root, run, single, keep = cold
+    for i in range(10):
+        (run / f"n{i}").write_text("x")
+    monkeypatch.setattr(delete, "CHUNK", 4)
+    real_clear = delete.clear_immutable
+    calls = []
+
+    def clear_then_stop(*a, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real_clear(*a, **kw)
+
+    def interrupted_write(path, data):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(delete, "clear_immutable", clear_then_stop)
+    monkeypatch.setattr(delete, "_create_exclusive", interrupted_write)
+    with pytest.raises(KeyboardInterrupt):
+        delete.do_delete(Context(log_dir=str(logs), threads=2, progress=False), [str(run)],
+                         yes_delete=16)
+    [kept] = listing(logs)
+    assert kept.startswith(".delete-man-") and manifests(logs) == []
+    gone = [ln.split("\t")[-1] for ln in (logs / kept).read_text().splitlines()[2:]]
+    assert 0 < len(gone) <= 4 and not any(os.path.lexists(p) for p in gone)
+    assert f"the manifest of what was deleted is kept as {logs / kept}" in \
+        capsys.readouterr().err
+
+
 # the manifest -----------------------------------------------------------------------------
 
 def write_index(env_dir, date, rows):

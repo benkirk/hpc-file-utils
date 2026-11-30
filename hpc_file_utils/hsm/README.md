@@ -242,7 +242,9 @@ through a pool (`GLADE_HSM_DELETE_JOBS`), and each unlinked file is appended to 
 manifest. A file that could not be made writable is left. Then directories are removed
 deepest first; one left non-empty (an unlistable subdirectory, a file left) is counted, not
 an error. Ctrl-C, a hang-up, a terminate signal or a snapshot stops the queued work, and the
-manifest and log of what went are still written.
+manifest and log of what went are still written. Once anything is unlinked the manifest is
+never discarded: if the log cannot be written, or a second interrupt cuts that short, it is
+kept under its dot-name (`.delete-man-*`), and delete says where.
 
 **What it leaves in the request directory** (never a `.filelist`, which the service would
 recall):
