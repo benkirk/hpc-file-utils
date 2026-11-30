@@ -63,6 +63,8 @@ class FileInfo(NamedTuple):
     exact: bool               # True when the state came from the GPFS flags
     mode: int = 0
     uid: int = -1
+    ino: int = 0
+    gen: int = -1             # inode generation; -1 when not known (no libgpfs)
 
 
 def classify(path, gpfs=None, k=None):
@@ -86,7 +88,7 @@ def classify(path, gpfs=None, k=None):
                     state = ON_DISK
                 return FileInfo(state, a.size, min(a.size, alloc), alloc, a.nlink,
                                 bool(w & WINATTR_COMPRESSED), bool(w & WINATTR_READONLY), True,
-                                a.mode, a.uid)
+                                a.mode, a.uid, a.ino, a.gen)
     st = os.lstat(path)
     return from_stat(st, k)
 
@@ -99,7 +101,7 @@ def from_stat(st, k=None):
     ondisk = min(size, alloc)
     state = MIGRATED if size > k.threshold and size > 100 * ondisk else ON_DISK
     return FileInfo(state, size, ondisk, alloc, st.st_nlink, False, None, False,
-                    st.st_mode, st.st_uid)
+                    st.st_mode, st.st_uid, st.st_ino)
 
 
 def fate(info):

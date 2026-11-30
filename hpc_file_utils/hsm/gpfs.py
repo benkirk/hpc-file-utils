@@ -2,7 +2,7 @@
 plus the GPFS attribute flags (offline, premigrated, compressed, read-only).
 
 Copied from tools/glade_hsm/libexec/glade_hsm_scan_filelist.py (which stays as it is) and
-extended with nlink and ia_flags. "Lite" mode (mask 0) is as fast as lstat on a cold inode;
+extended with nlink, ia_flags, the inode number and its generation. "Lite" mode (mask 0) is as fast as lstat on a cold inode;
 size/blocks may be slightly stale, the flags are exact (tools/glade_hsm/NOTES.md).
 
 A GpfsStat owns one result buffer, so it is not thread-safe: use one per thread
@@ -58,6 +58,8 @@ class GpfsAttrs(NamedTuple):
     winflags: int      # WINATTR_*
     flags: int         # GPFS_IAFLAG_* (IMMUTABLE is not reported here on GLADE; see README)
     uid: int = -1
+    ino: int = 0
+    gen: int = -1      # inode generation: with ino it names the file's tape copies
 
 
 class GpfsStat:
@@ -84,7 +86,7 @@ class GpfsStat:
             raise OSError(err, os.strerror(err), path)
         h = self.head
         return GpfsAttrs(h.ia_mode & MODE_BITS, h.ia_nlink, h.ia_size, h.ia_blocks,
-                         h.ia_winflags, h.ia_flags, h.ia_uid)
+                         h.ia_winflags, h.ia_flags, h.ia_uid, h.ia_inode, h.ia_gen)
 
 
 class ThreadLocalGpfs:

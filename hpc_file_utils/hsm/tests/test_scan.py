@@ -286,3 +286,99 @@ def test_a_failing_sink_past_the_bound_aborts_the_scan(tmp_path, monkeypatch, th
 
     with pytest.raises(OSError, match="No space left"):
         scan(str(root), threads=threads, offline_sink=sink)
+
+
+@pytest.mark.parametrize("threads", [1, 4, 16])
+def test_delete_sinks_see_every_file_dir_and_other_entry(tree, threads, monkeypatch):
+    """Phase 4: file_sink gets every counted file with its FileInfo (offline ones too),
+    dir_sink every directory listed, other_sink the symlinks and specials, unfollowed."""
+    import threading
+    from hpc_file_utils.hsm import scan as scan_mod
+    monkeypatch.setattr(scan_mod, "BATCH", 3)
+    files, dirs, others, lock = [], [], [], threading.Lock()
+
+    def sink(into):
+        def add(items):
+            with lock:
+                into.extend(items)
+        return add
+
+    t = scan(str(tree), threads=threads, file_sink=sink(files), dir_sink=sink(dirs),
+             other_sink=sink(others))
+    assert len(files) == t.files == NFILES
+    assert {p for p, _ in files} >= {str(tree / "a/offline.dat"), str(tree / "a/b/c/zero")}
+    assert sorted(dirs) == sorted(str(tree / d) for d in
+                                  ("", "a", "a/b", "a/b/c", "a/d", "e", "empty"))
+    assert sorted(others) == sorted(str(tree / p) for p in
+                                    ("a/b/link-to-file", "a/link-to-dir", "a/fifo"))
+    assert t.others == 3 and t.other_dev == 0
+    # the symlinked directory was not followed: e's files were counted once
+    assert sum(1 for p, _ in files if "/e/" in p) == 40
+
+
+def test_file_sink_carries_ino_and_gen(tmp_path):
+    root = tmp_path.resolve()
+    a, b = real(root / "a", 1), real(root / "b", 1)
+    fake = FakeGpfs({a: (1, 8, WINATTR_OFFLINE, 1, 1234, 56)})
+    got = []
+    scan(str(root), threads=2, gpfs=fake, file_sink=got.extend)
+    info = dict(got)
+    assert (info[a].ino, info[a].gen, info[a].state) == (1234, 56, "migrated")
+    assert info[b].ino == os.lstat(b).st_ino and info[b].gen == -1    # heuristic: no gen
+
+
+def test_dev_keeps_the_walk_on_one_device(tree, monkeypatch):
+    """A subdirectory on another st_dev (a mount point) is counted, not entered."""
+    real_stat = os.DirEntry.stat
+    other = str(tree / "a/b")
+
+    def fake_stat(self, *, follow_symlinks=True):
+        st = real_stat(self, follow_symlinks=follow_symlinks)
+        if self.path == other:
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 1) + tuple(st)[3:])
+        return st
+
+    import hpc_file_utils.hsm.scan as scan_mod
+    dirs = []
+    monkeypatch.setattr(scan_mod.os, "scandir", _scandir_with_stat(fake_stat))
+    t = scan(str(tree), threads=2, dir_sink=dirs.extend, dev=os.lstat(tree).st_dev)
+    assert t.other_dev == 1
+    assert other not in dirs and str(tree / "a/b/c") not in dirs
+    assert t.files == NFILES - 2                       # a/b/small.txt and a/b/c/zero
+
+
+def _scandir_with_stat(fake_stat):
+    """os.scandir whose entries' stat() is fake_stat (DirEntry cannot be patched)."""
+    real_scandir = os.scandir
+
+    class E:
+        def __init__(self, e):
+            self._e = e
+            self.path, self.name = e.path, e.name
+
+        def is_dir(self, *, follow_symlinks=True):
+            return self._e.is_dir(follow_symlinks=follow_symlinks)
+
+        def is_file(self, *, follow_symlinks=True):
+            return self._e.is_file(follow_symlinks=follow_symlinks)
+
+        def stat(self, *, follow_symlinks=True):
+            return fake_stat(self._e, follow_symlinks=follow_symlinks)
+
+    class It:
+        def __init__(self, d):
+            self._it = real_scandir(d)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self._it.close()
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return E(next(self._it))
+
+    return It
