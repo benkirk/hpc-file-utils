@@ -8,11 +8,13 @@ glade_hsm. See hpc_file_utils/hsm/README.md.
 import argparse
 import json
 import signal
+import subprocess
 import sys
 
 from hpc_file_utils.hsm import PROG
 from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
+from hpc_file_utils.hsm import tapescan
 from hpc_file_utils.hsm.context import Context, note
 from hpc_file_utils.hsm.gpfs import load_gpfs
 from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
@@ -112,6 +114,19 @@ Usage: {PROG} inspect <dirname(s)>
 }
 
 
+TAPEINDEX_HELP = f"""\
+Usage: {PROG} tapeindex [--scan-dir DIR] [--out-dir DIR] [--date YYYYMMDD] [--keep N]
+
+  For the HSM operators' weekly job, not for users. Builds the tape index that
+  {PROG} delete reads: which tapes hold each migrated file, from the weekly metadata
+  scans (GLADE_HSM_SCAN_DIR), written to GLADE_HSM_TAPE_INDEX_DIR as
+  <fs>-tapes-<YYYYMMDD>.idx. Run it once the Sunday scans are complete (they are done
+  by about 09:00); it refuses scans modified in the last 10 minutes, a date with fewer
+  filesets than the one before it, and a date already indexed. It keeps the newest
+  --keep indexes (default 4). It reads every scan once: about 30 minutes for 1.25 TB.
+"""
+
+
 EXIT_SIGNALS = (signal.SIGHUP, signal.SIGTERM)
 
 
@@ -156,7 +171,24 @@ def build_parser():
     for mode, text in HELP.items():
         sub.add_parser(mode, parents=[common], usage=argparse.SUPPRESS, description=text,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ti = sub.add_parser("tapeindex", usage=argparse.SUPPRESS, description=TAPEINDEX_HELP,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ti.add_argument("--scan-dir", help="the weekly scans (default GLADE_HSM_SCAN_DIR)")
+    ti.add_argument("--out-dir", help="where to write (default GLADE_HSM_TAPE_INDEX_DIR)")
+    ti.add_argument("--date", help="the scans' YYYYMMDD (default: the newest)")
+    ti.add_argument("--keep", type=int, default=tapescan.KEEP, metavar="N",
+                    help=f"indexes to keep (default {tapescan.KEEP})")
     return p
+
+
+def do_tapeindex(args):
+    try:
+        tapescan.build(scan_dir=args.scan_dir, out_dir=args.out_dir, date=args.date,
+                       keep=args.keep)
+    except (tapescan.BuildError, OSError, subprocess.CalledProcessError) as exc:
+        note(f"{PROG} tapeindex: {exc}")
+        return 1
+    return 0
 
 
 def main(argv=None):
@@ -169,6 +201,9 @@ def main(argv=None):
     if args.mode is None:
         print(USAGE)
         return 0
+
+    if args.mode == "tapeindex":
+        return do_tapeindex(args)
 
     if args.mode == "migrate":
         note(f"{PROG} {args.mode}: not yet implemented; use glade_hsm {args.mode}")

@@ -180,6 +180,9 @@ two heuristic knobs once, as it starts). This table is its `SETTINGS`;
 | `GLADE_HSM_LOCAL_IMMUTABLE` | 1 | `0`: recall leaves every resident immutable file to the HSM service, as `--no-local-immutable` does |
 | `GLADE_HSM_MMCHATTR` | `/usr/lpp/mmfs/bin/mmchattr` | the mmchattr recall runs to make resident files writable |
 | `GLADE_HSM_CLEAR_JOBS` | 8 | mmchattr calls recall runs at once (batches of 200 files) |
+| `GLADE_HSM_FILESYSTEM` | `csfs1` | Campaign Storage's GPFS file system: the scans' and the tape index's names |
+| `GLADE_HSM_TAPE_INDEX_DIR` | `/glade/u/apps/opt/hpc-file-utils/tape-index` | where the weekly tape index is (delete reads it, `tapeindex` writes it); empty: no tape lookup |
+| `GLADE_HSM_SCAN_DIR` | `/glade/u/hdig/reports/logs` | the weekly metadata scans `tapeindex` reads |
 | `GPFS_BLOCKSIZE` | 512 | bytes per allocated block, as in bash |
 | `HSM_THRESHOLD_SIZE_CHECK` | 100 MiB − 10 | the size heuristic's threshold in bytes, as in bash |
 

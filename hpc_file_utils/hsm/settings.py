@@ -22,6 +22,9 @@ DEFAULT_LIBGPFS = "/usr/lpp/mmfs/lib/libgpfs.so"
 DEFAULT_TTY = "/dev/tty"
 DEFAULT_MMCHATTR = "/usr/lpp/mmfs/bin/mmchattr"
 DEFAULT_CLEAR_JOBS = 8
+DEFAULT_FILESYSTEM = "csfs1"
+DEFAULT_SCAN_DIR = "/glade/u/hdig/reports/logs"
+DEFAULT_TAPE_INDEX_DIR = "/glade/u/apps/opt/hpc-file-utils/tape-index"
 DEFAULT_BLOCKSIZE = 512
 DEFAULT_THRESHOLD = 100 * MiB - 10
 
@@ -49,6 +52,13 @@ SETTINGS = (
             "the mmchattr recall runs to make resident files writable"),
     Setting("GLADE_HSM_CLEAR_JOBS", f"{DEFAULT_CLEAR_JOBS}",
             "mmchattr calls recall runs at once (batches of 200 files)"),
+    Setting("GLADE_HSM_FILESYSTEM", f"`{DEFAULT_FILESYSTEM}`",
+            "Campaign Storage's GPFS file system: the scans' and the tape index's names"),
+    Setting("GLADE_HSM_TAPE_INDEX_DIR", f"`{DEFAULT_TAPE_INDEX_DIR}`",
+            "where the weekly tape index is (delete reads it, `tapeindex` writes it); "
+            "empty: no tape lookup"),
+    Setting("GLADE_HSM_SCAN_DIR", f"`{DEFAULT_SCAN_DIR}`",
+            "the weekly metadata scans `tapeindex` reads"),
     Setting("GPFS_BLOCKSIZE", f"{DEFAULT_BLOCKSIZE}",
             "bytes per allocated block, as in bash"),
     Setting("HSM_THRESHOLD_SIZE_CHECK", "100 MiB − 10",
@@ -92,6 +102,24 @@ def mmchattr_path():
 
 def clear_jobs():
     return int(os.environ.get("GLADE_HSM_CLEAR_JOBS", DEFAULT_CLEAR_JOBS))
+
+
+def filesystem():
+    return os.environ.get("GLADE_HSM_FILESYSTEM", DEFAULT_FILESYSTEM)
+
+
+def tape_index_dir():
+    """The tape index's directory; "" (set but empty) turns the lookup off."""
+    return os.environ.get("GLADE_HSM_TAPE_INDEX_DIR", DEFAULT_TAPE_INDEX_DIR)
+
+
+def scan_dir():
+    return os.environ.get("GLADE_HSM_SCAN_DIR", DEFAULT_SCAN_DIR)
+
+
+def c_locale_env():
+    """The environment for grep and sort: the C locale (bytes, fast; plain numbers)."""
+    return {**os.environ, "LC_ALL": "C"}
 
 
 def blocksize():
