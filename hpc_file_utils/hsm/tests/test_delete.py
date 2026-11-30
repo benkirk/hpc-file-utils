@@ -268,6 +268,62 @@ def test_an_interrupt_leaves_a_correct_partial_manifest(cold, monkeypatch, exc):
     assert run.exists()
 
 
+def confirm_after(monkeypatch, change):
+    """Answer the prompt after `change` runs: what a user could do while it waits."""
+    def confirm(prompt, n, err=None):
+        change()
+        return True
+    monkeypatch.setattr(delete, "confirm_count", confirm)
+
+
+def test_a_directory_moved_out_while_the_prompt_waits_is_left(cold, monkeypatch,
+                                                               fake_mmchattr, capsys):
+    """run/sub goes outside COLD_STORAGE and a symlink takes its place: neither its files
+    nor its subdirectory's (same inode, but now behind a symlink) are cleared or deleted."""
+    camp, logs, root, run, single, keep = cold
+    moved = keep / "sub"
+
+    def move():
+        os.rename(run / "sub", moved)
+        os.symlink(str(moved), run / "sub")
+    confirm_after(monkeypatch, move)
+    assert cli.main(["delete", str(run)]) == 1
+    assert (moved / "b.txt").exists() and (moved / "deep" / "c.txt").exists()
+    assert not [p for p in fake_mmchattr.cleared() if "/sub/" in p]
+    assert not (run / "a.txt").exists() and (run / "sub").is_symlink()
+    [man] = manifests(logs)
+    rows = [ln.split("\t")[-1] for ln in (logs / man).read_text().splitlines()[2:]]
+    assert sorted(rows) == sorted([str(run / "a.txt"), str(run / "big.dat")])
+    err = capsys.readouterr().err
+    assert "2 entries left: the directory was moved or replaced since the scan" in err
+    assert f"{run / 'sub'}: moved or replaced since the scan" in err
+    assert "2 left as their directory changed since the scan" in \
+        (logs / man.replace(".manifest", ".log")).read_text()
+
+
+def test_a_directory_replaced_while_the_prompt_waits_is_left(cold, monkeypatch, fake_mmchattr):
+    """A new directory of the same name (another inode), with a file of the same name: not
+    the one the scan listed, so nothing in it is touched; a file given as a target whose
+    directory was replaced is left too."""
+    camp, logs, root, run, single, keep = cold
+    one = single / "one.dat"
+
+    def replace():
+        os.rename(run / "sub", keep / "old-sub")
+        (run / "sub").mkdir()
+        (run / "sub" / "b.txt").write_text("not the scanned file")
+        os.rename(single, keep / "old-single")
+        single.mkdir()
+        one.write_text("not the scanned file either")
+    confirm_after(monkeypatch, replace)
+    assert cli.main(["delete", str(run), str(one)]) == 1
+    assert (run / "sub" / "b.txt").read_text() == "not the scanned file"
+    assert one.read_text() == "not the scanned file either"
+    assert (keep / "old-sub" / "b.txt").exists() and (keep / "old-single" / "one.dat").exists()
+    assert not [p for p in fake_mmchattr.cleared() if "/sub/" in p or p == str(one)]
+    assert not (run / "a.txt").exists() and not (run / "big.dat").exists()
+
+
 # the manifest -----------------------------------------------------------------------------
 
 def write_index(env_dir, date, rows):

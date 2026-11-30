@@ -13,8 +13,11 @@ Order of work, nothing touched before the confirmation:
   4. the tapes of the offline and premigrated files, from the weekly index (tapescan.py),
      joined by (inode, generation);
   5. the summary and the typed count (or --yes-delete N, which must match);
-  6. in chunks: clear immutability (immutable.clear_immutable), unlink, and append each
-     unlinked file to the manifest; the snapshot gate again every 30 s;
+  6. in chunks: check that each entry's directory is still the one the scan listed, at the
+     same place (its device and inode, no symlink on the path: the prompt can wait for
+     hours), clear immutability (immutable.clear_immutable), unlink inside the directory
+     opened then (dir_fd), and append each unlinked file to the manifest; an entry whose
+     directory changed is left and counted; the snapshot gate again every 30 s;
   7. rmdir deepest first (a COLD_STORAGE* directory given as a target is kept);
   8. delete-<user>-<label>-<ts>.log (644) and .manifest (600) in log_dir. Never a
      .filelist: the service would recall it.
@@ -44,6 +47,7 @@ from hpc_file_utils.hsm.submit import RecallList, _create_exclusive
 STATE = {MIGRATED: "offline", PREMIGRATED: "premigrated", ON_DISK: "resident"}
 CHUNK = 1000                 # entries cleared and unlinked between snapshot checks
 UNLINK_BATCH = 50            # unlinks per pool task
+MAX_OPEN_DIRS = 256          # directories held open at once while deleting
 SNAPSHOT_INTERVAL = 30.0     # seconds between snapshot checks while deleting
 SNAPSHOT_TIMEOUT = 60
 NO_SNAPSHOTS = "No snapshots in file system"
@@ -182,7 +186,8 @@ class Plan:
         self.work = work                # RecallList(".delete-")
         self.uid = os.getuid()
         self.lock = threading.Lock()
-        self.dirs = []
+        self.dirs = []                  # directories the scan listed: removed once empty
+        self.dir_ids = {}               # directory -> (st_dev, st_ino) at the scan
         self.keys = {}                  # (ino, gen) -> size, offline and premigrated
         self.files = dict.fromkeys(STATE.values(), 0)
         self.bytes = dict.fromkeys(STATE.values(), 0)
@@ -247,9 +252,20 @@ class Plan:
             self.others += len(lines)
             self.skipped_newline += skip_nl
 
-    def add_dirs(self, paths):
+    def add_dirs(self, items):
+        """dir_sink: (path, st_dev, st_ino) of each directory the scan listed."""
         with self.lock:
-            self.dirs.extend(paths)
+            for d, dev, ino in items:
+                self.dirs.append(d)
+                self.dir_ids[d] = (dev, ino)
+
+    def add_parent(self, path):
+        """The directory of a file given as a target: checked before the unlink, never
+        removed."""
+        d = os.path.dirname(path)
+        st = os.lstat(d)
+        with self.lock:
+            self.dir_ids.setdefault(d, (st.st_dev, st.st_ino))
 
     @property
     def nfiles(self):
@@ -327,11 +343,32 @@ def summary_lines(plan, targets, lk, by_tape, unknown):
 # the delete
 # ---------------------------------------------------------------------------
 
-def _unlink_batch(entries):
+def open_checked_dir(path, ident):
+    """A descriptor for directory path if it is still the directory the scan listed, at the
+    same place: the same (st_dev, st_ino), and no symlink anywhere on the path (the scan's
+    paths have none). None if not. The unlinks go through it (dir_fd), so a rename after
+    this check cannot send them elsewhere; mmchattr still takes a path."""
+    if ident is None:
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) == ident and os.path.realpath(path) == path:
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _unlink_batch(items):
     ok, failed = [], []
-    for e in entries:
+    for e, fd in items:
         try:
-            os.unlink(e.path)
+            os.unlink(os.path.basename(e.path), dir_fd=fd)
         except OSError as exc:
             failed.append((e, exc.strerror))
         else:
@@ -362,6 +399,7 @@ class Run:
         self.unknown = 0
         self.failed = 0
         self.not_cleared = 0
+        self.moved = 0                  # left: the directory changed since the scan
         self.messages = []
         self.dirs_removed = 0
         self.dirs_left = 0
@@ -397,6 +435,13 @@ class Run:
 
     def fail(self, msgs):
         self.failed += len(msgs)
+        self._message(msgs)
+
+    def fail_moved(self, dirs):
+        self._message([f"{d}: moved or replaced since the scan; its entries are left"
+                       for d in dirs])
+
+    def _message(self, msgs):
         room = 5 - len(self.messages)
         self.messages += msgs[:max(0, room)]
 
@@ -404,9 +449,14 @@ class Run:
     def nfiles(self):
         return sum(self.deleted.values())
 
+    @property
+    def removed(self):
+        """Anything gone: from here on the manifest is never discarded."""
+        return bool(self.nfiles or self.others or self.dirs_removed)
 
-def _unlink_chunk(pool, entries, run, manifest):
-    futures = [pool.submit(_unlink_batch, b) for b in _chunks(entries, UNLINK_BATCH)]
+
+def _unlink_chunk(pool, items, run, manifest):
+    futures = [pool.submit(_unlink_batch, b) for b in _chunks(items, UNLINK_BATCH)]
     seen = set()
     try:
         for f in as_completed(futures):
@@ -442,23 +492,65 @@ def delete_entries(ctx, plan, run, manifest, ts, snapshot):
                     run.stopped = why
                     return
             entries = [Entry.parse(ln) for ln in chunk]
-            to_clear = [e.path for e in entries if e.clear]
-            refused = []
-            if to_clear:
-                res = clear_immutable(to_clear, ts, refused.extend, gpfs=ctx.gpfs)
-                if res.degraded:
-                    run.stopped = f"cannot make files writable: {res.degraded}"
-            bad = set(refused)
-            if bad:
-                run.not_cleared += len(bad)
-            go = [e for e in entries if e.path not in bad]
-            _unlink_chunk(pool, go, run, manifest)
+            for group in _dir_groups(entries, MAX_OPEN_DIRS):
+                _delete_group(ctx, plan, run, manifest, ts, pool, group)
+                if run.stopped:
+                    return
             done += len(entries)
-            if run.stopped:
-                return
             if ctx.progress and not ctx.json and time.monotonic() - last_note >= PROGRESS_INTERVAL:
                 last_note = time.monotonic()
                 note(f"   ... {done:,} of {total:,} done")
+
+
+def _dir_groups(entries, most):
+    """Split entries into runs that span at most `most` directories."""
+    group, dirs = [], set()
+    for e in entries:
+        d = os.path.dirname(e.path)
+        if d not in dirs and len(dirs) >= most:
+            yield group
+            group, dirs = [], set()
+        dirs.add(d)
+        group.append(e)
+    if group:
+        yield group
+
+
+def _delete_group(ctx, plan, run, manifest, ts, pool, entries):
+    """Check each entry's directory, clear, then unlink through the checked directory."""
+    fds = {}
+    clean = False
+    try:
+        go, moved = [], []
+        for e in entries:
+            d = os.path.dirname(e.path)
+            if d not in fds:
+                fds[d] = open_checked_dir(d, plan.dir_ids.get(d))
+            if fds[d] is None:
+                moved.append(e)
+            else:
+                go.append((e, fds[d]))
+        if moved:
+            run.moved += len(moved)
+            run.fail_moved(sorted({os.path.dirname(e.path) for e in moved}))
+        to_clear = [e.path for e, _ in go if e.clear]
+        refused = []
+        if to_clear:
+            res = clear_immutable(to_clear, ts, refused.extend, gpfs=ctx.gpfs)
+            if res.degraded:
+                run.stopped = f"cannot make files writable: {res.degraded}"
+        bad = set(refused)
+        if bad:
+            run.not_cleared += len(bad)
+        _unlink_chunk(pool, [(e, fd) for e, fd in go if e.path not in bad], run, manifest)
+        clean = True
+    finally:
+        # after an interrupt an unlink may still be running in the pool: leave its
+        # descriptor open rather than let the number be reused under it
+        if clean:
+            for fd in fds.values():
+                if fd is not None:
+                    os.close(fd)
 
 
 def remove_dirs(plan, targets, run):
@@ -466,6 +558,12 @@ def remove_dirs(plan, targets, run):
     for d in sorted(plan.dirs, key=lambda p: (-p.count("/"), p)):
         if d in targets.keep:
             continue
+        fd = open_checked_dir(d, plan.dir_ids.get(d))
+        if fd is None:
+            if os.path.lexists(d):
+                run.dirs_left += 1           # replaced since the scan: left
+            continue
+        os.close(fd)
         try:
             os.rmdir(d)
         except FileNotFoundError:
@@ -490,7 +588,7 @@ def finalize(ctx, targets, run, manifest, ts, scan_date, user=None, sleep=time.s
              tries=5):
     """Step 8: the .log, then the manifest renamed into place. Returns (log, manifest), or
     (None, None) when nothing was removed (the manifest is discarded)."""
-    if not (run.nfiles or run.others or run.dirs_removed):
+    if not run.removed:
         return None, None
     user = user or user_name()
     lab = _label(targets)
@@ -506,9 +604,10 @@ def finalize(ctx, targets, run, manifest, ts, scan_date, user=None, sleep=time.s
                  f"scan's tape index); {run.unknown:,} tape-backed files with tapes unknown")
     for t, b in sorted(run.by_tape.items(), key=lambda kv: (-kv[1], kv[0])):
         lines.append(f"tape {t}: {b:,} bytes ({report.human_bytes(b)})")
-    if run.failed or run.not_cleared:
+    if run.failed or run.not_cleared or run.moved:
         lines.append(f"{PROG} delete: {run.failed:,} could not be removed, "
-                     f"{run.not_cleared:,} could not be made writable")
+                     f"{run.not_cleared:,} could not be made writable, "
+                     f"{run.moved:,} left as their directory changed since the scan")
     if run.stopped:
         lines.append(f"{PROG} delete: stopped: {run.stopped}")
     manifest.close()
@@ -588,6 +687,7 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
             ctx.note_errors(t)
         for p in targets.files:
             try:
+                plan.add_parent(p)
                 plan.add_files([(p, classify(p, ctx.gpfs))])
             except OSError as exc:
                 note(f"{p}: {exc.strerror}; skipped")
@@ -691,7 +791,7 @@ def do_delete(ctx, args, dry_run=False, list_path=None, yes_delete=None, tape_in
         _report_run(ctx, rec, run, log, man)
         if interrupted is not None:
             raise interrupted
-        return 1 if (run.stopped or run.failed or run.not_cleared) else 0
+        return 1 if (run.stopped or run.failed or run.not_cleared or run.moved) else 0
     finally:
         work.discard()
         if manifest is not None:
@@ -712,8 +812,12 @@ def _report_run(ctx, rec, run, log, man):
     if run.not_cleared:
         note(f"  {report.plural(run.not_cleared, 'file')} could not be made writable: "
              "left in place")
+    if run.moved:
+        note(f"  {report.plural(run.moved, 'entry', 'entries')} left: the directory was "
+             "moved or replaced since the scan")
     if run.failed:
         note(f"  {report.plural(run.failed, 'entry', 'entries')} could not be removed:")
+    if run.failed or run.moved:
         for m in run.messages:
             note(f"    {m}")
     if run.stopped:
@@ -723,6 +827,6 @@ def _report_run(ctx, rec, run, log, man):
     rec.update(result="stopped" if run.stopped else "deleted", deleted=dict(run.deleted),
                deleted_bytes=dict(run.deleted_bytes), deleted_others=run.others,
                freed_per_tape=dict(run.by_tape), tapes_unknown=run.unknown,
-               failed=run.failed, not_cleared=run.not_cleared,
+               failed=run.failed, not_cleared=run.not_cleared, moved=run.moved,
                dirs_removed=run.dirs_removed, dirs_left=run.dirs_left,
                stopped=run.stopped, manifest=man, log=log)

@@ -307,8 +307,9 @@ def test_delete_sinks_see_every_file_dir_and_other_entry(tree, threads, monkeypa
              other_sink=sink(others))
     assert len(files) == t.files == NFILES
     assert {p for p, _ in files} >= {str(tree / "a/offline.dat"), str(tree / "a/b/c/zero")}
-    assert sorted(dirs) == sorted(str(tree / d) for d in
-                                  ("", "a", "a/b", "a/b/c", "a/d", "e", "empty"))
+    assert sorted(d for d, _, _ in dirs) == sorted(str(tree / d) for d in
+                                                   ("", "a", "a/b", "a/b/c", "a/d", "e", "empty"))
+    assert all((dev, ino) == (os.lstat(d).st_dev, os.lstat(d).st_ino) for d, dev, ino in dirs)
     assert sorted(others) == sorted(str(tree / p) for p in
                                     ("a/b/link-to-file", "a/link-to-dir", "a/fifo"))
     assert t.others == 3 and t.other_dev == 0
@@ -343,7 +344,8 @@ def test_dev_keeps_the_walk_on_one_device(tree, monkeypatch):
     monkeypatch.setattr(scan_mod.os, "scandir", _scandir_with_stat(fake_stat))
     t = scan(str(tree), threads=2, dir_sink=dirs.extend, dev=os.lstat(tree).st_dev)
     assert t.other_dev == 1
-    assert other not in dirs and str(tree / "a/b/c") not in dirs
+    listed = [d for d, _, _ in dirs]
+    assert other not in listed and str(tree / "a/b/c") not in listed
     assert t.files == NFILES - 2                       # a/b/small.txt and a/b/c/zero
 
 

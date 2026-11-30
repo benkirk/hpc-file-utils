@@ -170,10 +170,11 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
     offline_sink, if given, is called with each batch's offline (migrated) paths, and
     resident_sink with (path, FileInfo) for each of the batch's other counted files, from
     this thread: they must be thread-safe. file_sink gets (path, FileInfo) for every counted
-    file, offline or not; dir_sink each directory listed (once listed, it is part of the
-    walk); other_sink the paths of entries that are neither directories nor regular files
-    (symlinks, fifos, sockets, devices), never followed. With dev, subdirectories on another
-    device (st_dev) are not entered: they are counted in other_dev, and in nothing else.
+    file, offline or not; dir_sink (path, st_dev, st_ino) for each directory listed (once
+    listed, it is part of the walk); other_sink the paths of entries that are neither
+    directories nor regular files (symlinks, fifos, sockets, devices), never followed. With
+    dev, subdirectories on another device (st_dev) are not entered: they are counted in
+    other_dev, and in nothing else.
 
     An unexpected exception (not an OSError about one file or directory) is recorded in
     failures and the worker carries on, so the walk still terminates; scan() then raises
@@ -233,6 +234,7 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
         batch = []
         others = [] if other_sink is not None else None
         try:
+            st = os.lstat(d) if dir_sink is not None else None
             it = os.scandir(d)
         except OSError as exc:
             unreadable(d, exc)
@@ -240,7 +242,7 @@ def _worker(queue, totals, gpfs, readable_only, collect_offline, failures, offli
         with it:
             totals.dirs += 1
             if dir_sink is not None:
-                dir_sink([d])
+                dir_sink([(d, st.st_dev, st.st_ino)])
             while True:
                 try:
                     e = next(it, None)
@@ -300,7 +302,8 @@ def scan(root, threads=16, gpfs=None, readable_only=False, collect_offline=False
     they are found (recall streams them into its request list this way). resident_sink,
     also thread-safe, is handed (path, FileInfo) for every other counted file, a batch at a
     time (recall sorts out the immutable ones). file_sink, dir_sink and other_sink (delete)
-    get every counted file with its FileInfo, every directory listed, and every entry that
+    get every counted file with its FileInfo, every directory listed (with its device and
+    inode), and every entry that
     is neither (symlinks, specials); dev keeps the walk on that device (see _worker).
 
     progress, if given, is called with the running Totals-in-progress (files, offline,

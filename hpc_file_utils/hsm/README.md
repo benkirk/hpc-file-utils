@@ -190,7 +190,12 @@ tells them where. The background, measurements and tests are in
 - a `COLD_STORAGE*` directory given as a target is emptied but kept; any other directory
   target is removed with everything under it;
 - the walk never leaves the target's file system, and unlinks symlinks, fifos and other
-  special files without following them.
+  special files without following them;
+- the prompt can wait for hours, so before each chunk is touched, every directory in it
+  must still be the one the scan listed, at the same place: the same device and inode,
+  opened without following a symlink, and no symlink anywhere on its path (as walkrm checks
+  each directory before its unlinks). Entries whose directory was moved or replaced are
+  left and counted, and the exit status is 1.
 
 **Snapshots.** Deleting migrated files while the file system has a snapshot makes the HSM
 recall all of them. `delete` runs `mmlssnapshot csfs1` before the scan, before the first
@@ -230,10 +235,11 @@ This deletes 4,031 files for good. Type the number of files to delete (4,031): 4
   "tapes unknown". Without an index, or with one more than 8 days old, every tape is
   unknown, with a note; nothing else changes.
 
-**How it deletes.** In chunks of 1,000: immutable files are made writable with
-`mmchattr -E <now> -i no` (as recall does: batches of 200, `GLADE_HSM_CLEAR_JOBS` at once),
-then unlinked through a pool (`GLADE_HSM_DELETE_JOBS`), and each unlinked file is appended to
-the manifest. A file that could not be made writable is left. Then directories are removed
+**How it deletes.** In chunks of 1,000: each directory is checked and opened (above),
+immutable files are made writable with `mmchattr -E <now> -i no` (as recall does: batches of
+200, `GLADE_HSM_CLEAR_JOBS` at once), then unlinked inside the opened directory (`dir_fd`)
+through a pool (`GLADE_HSM_DELETE_JOBS`), and each unlinked file is appended to the
+manifest. A file that could not be made writable is left. Then directories are removed
 deepest first; one left non-empty (an unlistable subdirectory, a file left) is counted, not
 an error. Ctrl-C, a hang-up, a terminate signal or a snapshot stops the queued work, and the
 manifest and log of what went are still written.
@@ -433,7 +439,7 @@ offline files, and bash `status` finds the requests. Differences:
   `fake_mmlssnapshot.sh` (the `env` fixture installs the second, and an empty tape index
   directory): the guard rails, the typed count and `--yes-delete`, `--dry-run`, the snapshot
   gate (at the start, failing, and appearing mid-run), clear then unlink, files not writable,
-  interrupts, and the manifest with fake GPFS attributes and a tape index.
+  directories moved or replaced while the prompt waits, interrupts, and the manifest with fake GPFS attributes and a tape index.
   `test_tapescan.py` builds indexes from synthetic scans in the real line shape and looks
   files up in them. `glade_hsm2_delete_test.sh` runs the command end to end.
 - `test_delete_site.py` (`pytest -m site`, a write test, as `test_immutable_site.py`) locks a
