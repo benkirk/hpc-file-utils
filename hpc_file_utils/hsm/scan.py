@@ -36,6 +36,9 @@ class Totals:
                 "compressed", "readonly", "readonly_known", "exact",
                 "dirs", "unreadable_files", "unreadable_dirs", "errors",
                 "others", "other_dev")
+    # what --json prints: others and other_dev (delete's) are left out, so the status,
+    # inspect and recall records stay as they were
+    JSON_COUNTERS = COUNTERS[:-2]
 
     def __init__(self, threshold=None):
         # the bash rule's threshold, read once (settings.heuristic_threshold())
@@ -94,7 +97,7 @@ class Totals:
         return self
 
     def as_dict(self):
-        d = {c: getattr(self, c) for c in self.COUNTERS}
+        d = {c: getattr(self, c) for c in self.JSON_COUNTERS}
         d["fates"] = {f: {"files": self.fate_files[f], "bytes": self.fate_bytes[f]}
                       for f in FATES}
         d["seconds"] = round(self.seconds, 3)

@@ -317,6 +317,14 @@ def test_delete_sinks_see_every_file_dir_and_other_entry(tree, threads, monkeypa
     assert sum(1 for p, _ in files if "/e/" in p) == 40
 
 
+def test_json_totals_leave_out_deletes_counters(tree):
+    """others and other_dev are delete's: --json for status, inspect and recall is as it was."""
+    t = scan(str(tree), threads=2)
+    assert t.others == 3
+    assert not {"others", "other_dev"} & set(t.as_dict())
+    assert set(t.as_dict()) >= {"files", "errors", "unreadable_dirs", "fates"}
+
+
 def test_file_sink_carries_ino_and_gen(tmp_path):
     root = tmp_path.resolve()
     a, b = real(root / "a", 1), real(root / "b", 1)
