@@ -151,7 +151,30 @@ The test files live in our own test area (`hsm2_test`, staged on 2026-11-28 by
   random data and two small files, plus one 128 MiB file in the single-copy directory. They
   migrate on 2026-12-06, and their tapes first appear in the 2026-12-13 scan.
 - **Taken from the 2026-11-28 staging:** two 128 MiB two-copy files and one single-copy
-  file, which migrated on 2026-11-29. Their tapes appear in the 2026-12-06 scan.
+  file, selected by the 2026-11-29 migration. Their tapes appear in the 2026-12-06 scan.
 - Each file's inode and generation were recorded when it was staged.
 
-<!-- results: the offline clear + unlink test, and the delete of the staged files -->
+**The tape index on the real scans (2026-11-29).** `glade_hsm2 tapeindex` on that day's 13
+scans wrote 3,604,970 rows (109.5 MB) in 1,627 s from a login node. It was identical, byte
+for byte, to an extract made independently with grep and awk (§4).
+
+**The join, checked by hand (2026-11-29).** For every file of a csgteam test tree under
+`COLD_STORAGE` (19 files, 15 offline, owned by another account, so a delete by us would
+skip them all), the tapes found in the index by `gpfs_stat_x`'s (inode, generation) were
+compared with the tapes on the same path's line in the scan. All 19 agreed. The 15 offline
+files were on two tape pairs (1452/1119 and 1454/1133), and the 4 resident files had none.
+
+**Dry runs (2026-11-29).** On our test tree's 5,000 small files: 5,000 files, 51
+directories, nothing written, 1 s. On the whole test area: 5,023 files; the 2 single-copy
+files offline since that day's migration were reported as "migrated since the 2026-11-29
+scan: tapes unknown", as expected. On the csgteam tree: all 19 files skipped as immutable
+and not ours to make writable. That is why delete now says "Nothing to delete" in that case
+instead of asking for a count of 0.
+
+
+**Clearing immutability on an offline file, as its owner (2026-11-29 20:54).** On the
+single-copy file taken from the earlier staging (offline since that day's migration):
+`mmchattr -E <now> -i no` returned 0 in 12 ms. `mmlsattr -L` went from `immutable: yes`,
+`ARCHIVE OFFLINE READONLY` to `immutable: no`, `ARCHIVE OFFLINE`. `gpfs_stat_x`'s winflags
+went from 0x301 to 0x101 (READONLY dropped, OFFLINE kept), with 1 block allocated before and
+after, and the same inode and generation. The service's status showed no recall task.
