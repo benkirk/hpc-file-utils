@@ -178,3 +178,5 @@ single-copy file taken from the earlier staging (offline since that day's migrat
 `ARCHIVE OFFLINE READONLY` to `immutable: no`, `ARCHIVE OFFLINE`. `gpfs_stat_x`'s winflags
 went from 0x301 to 0x101 (READONLY dropped, OFFLINE kept), with 1 block allocated before and
 after, and the same inode and generation. The service's status showed no recall task.
+40 minutes later the file was still `ARCHIVE OFFLINE`, `immutable: no`, and the service still
+had no recall task.
