@@ -47,6 +47,25 @@ TWIN_SIDES = (
     (HSM, (BASH_HSM + "glade_hsm", BASH_HSM + "libexec/glade_hsm_scan_filelist.py")),
     (BASH_HSM, (HSM + "classify.py", HSM + "gpfs.py", HSM + "paths.py", HSM + "requests.py")),
 )
+# What a path's own test does that its name does not say: printed before anything is run.
+CAUTIONS = (
+    (("tools/glade_purge/",),
+     "tools/glade_purge/test.sh (what tools/glade_purge/tests/glade_purge_test.sh runs on"
+     " GLADE) asks at /dev/tty, and its `--clean` purges every pending stash of the user who"
+     " runs it, not only the test's own"),
+)
+# A tool, by the paths that hold it and the names a memory index line calls it. A line that
+# names a changed tool and no merge is work that may still be open there: the hand-off or the
+# review an earlier session left, which the PR's number does not lead to on its first review.
+AREAS = (
+    (HSM, ("glade_hsm2", "hsm2")),
+    (BASH_HSM, ("glade_hsm",)),
+    ("tools/glade_purge/", ("glade_purge",)),
+    (WALK + "find/", ("walkfind",)), (WALK + "rm/", ("walkrm",)),
+    (WALK + "stat/", ("walkstat",)), (WALK + "sync/", ("walksync",)),
+    (WALK + "tar/", ("walktar",)),
+)
+MAX_AREA_LINES = 6    # of those; the rest are counted
 # Paths a pull request not yet merged brings: the tables may name them before the tree has them.
 PENDING = {}       # e.g. {HSM: "#38"} while #38 was open
 
@@ -210,6 +229,31 @@ def memory_lines(number, index, *, branch="", cited=()):
             if needle.search(line) or in_a_range(line) or (branch and branch in line)]
 
 
+def cautions_for_paths(changed):
+    return [text for prefixes, text in CAUTIONS if any(p.startswith(prefixes) for p in changed)]
+
+
+def areas_for_paths(changed):
+    """The names of the tools the changed paths belong to, in table order."""
+    return [n for prefix, names in AREAS if any(p.startswith(prefix) for p in changed)
+            for n in names]
+
+
+def area_memory_lines(names, index, *, skip=()):
+    """Index lines that name one of the tools *names* and say nothing of a merge, leaving out
+    the lines in *skip* (those memory_lines() found); [] without an index or without names."""
+    if not names:
+        return []
+    try:
+        text = Path(index).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    needle = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in names))
+    merged = re.compile(r"\bmerged\b")
+    return [line.strip() for line in text.splitlines()
+            if needle.search(line) and not merged.search(line) and line.strip() not in skip]
+
+
 def cited_prs(pr):
     """Every ``#N`` the PR's title, body and commit titles mention, in order."""
     text = " ".join([pr.get("title") or "", pr.get("body") or ""]
@@ -286,6 +330,7 @@ def assemble(brief, index=None, ledger=None):
     brief["twins"] = twins_for_paths(changed)
     brief["protocol"] = [p for p in changed if p.startswith(PROTOCOL_PREFIXES)]
     brief["instructions"] = [p for p in changed if p.startswith(INSTRUCTION_PREFIXES)]
+    brief["cautions"] = cautions_for_paths(changed)
     installed = [p for p in changed if p.startswith(DEPLOYED_PREFIXES) and not _under_tests(p)]
     brief["deployed"] = [p for p in installed if not p.startswith(tuple(NOT_EXPOSED))]
     brief["not_exposed"] = sorted({NOT_EXPOSED[k] for p in installed for k in NOT_EXPOSED
@@ -294,6 +339,9 @@ def assemble(brief, index=None, ledger=None):
     brief["memory"] = memory_lines(
         brief["number"], index or memory_index(), branch=pr.get("headRefName") or "",
         cited=cited_prs(pr)) if brief["number"] else []
+    brief["areas"] = areas_for_paths(changed)
+    brief["memory_area"] = area_memory_lines(brief["areas"], index or memory_index(),
+                                             skip=brief["memory"])
     try:
         text = Path(ledger or ROOT / SWEEP_LEDGER).read_text(encoding="utf-8")
     except OSError:
@@ -392,6 +440,8 @@ def report(brief, out=None):
         say("\nInstructions: %d of these paths are a skill or CLAUDE.md; read each changed"
             " recipe as a later\n  session will run it (pr-review, section 3). CLAUDE.md is"
             " the user's to change." % len(brief["instructions"]))
+    for text in brief["cautions"]:
+        say("\nCaution: %s." % text)
     for why in brief["not_exposed"]:
         say("\nDeploy: installed but not exposed yet (%s); no update is due for it." % why)
     led = brief["ledger"]
@@ -404,7 +454,15 @@ def report(brief, out=None):
         say("\nMemory index lines naming this PR, its branch or a PR it cites:")
         for line in brief["memory"]:
             say("  %s" % line)
-    else:
+    area = brief["memory_area"]
+    if area:
+        say("\nMemory index lines naming a changed tool (%s) and no merge: work that may still"
+            " be open there:" % ", ".join(brief["areas"]))
+        for line in area[:MAX_AREA_LINES]:
+            say("  %s" % line)
+        if len(area) > MAX_AREA_LINES:
+            say("  (+%d more)" % (len(area) - MAX_AREA_LINES))
+    if not brief["memory"] and not area:
         say("\nMemory index lines: none; scan MEMORY.md for the PR's area.")
 
 
