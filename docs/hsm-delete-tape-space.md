@@ -61,7 +61,7 @@ On GLADE, the service's scripts contain no reconcile or reclaim (read 2026-11-29
   - After the policy text and pool lines, one line per file:
     `<thr> INODE GEN SNAPID  s=<size> a=<alloc> u= g= m=<misc> p=<mode> ac= mt= cr= nl= ex=<expiration> tape0=<dddd|_NULL_> tape1=<dddd|_NULL_> -- /gpfs/csfs1/<path>`.
   - The second column is the inode generation: on a test file `gpfs_stat_x` gave the same
-    inode and `ia_gen` as the scan line, which had `tape0=1454 tape1=1133`.
+    inode and `ia_gen` as the scan line, which had both tapes.
 - **A scan runs before that Sunday's migration.** On 2026-11-29 the scans were written
   between about 01:30 and 08:40 and the migration started at 17:47. Our own test files,
   staged the day before, appear in that day's scan as resident with no tapes, and two of
@@ -162,7 +162,7 @@ for byte, to an extract made independently with grep and awk (§4).
 `COLD_STORAGE` (19 files, 15 offline, owned by another account, so a delete by us would
 skip them all), the tapes found in the index by `gpfs_stat_x`'s (inode, generation) were
 compared with the tapes on the same path's line in the scan. All 19 agreed. The 15 offline
-files were on two tape pairs (1452/1119 and 1454/1133), and the 4 resident files had none.
+files were on two tape pairs, and the 4 resident files had none.
 
 **Dry runs (2026-11-29).** On our test tree's 5,000 small files: 5,000 files, 51
 directories, nothing written, 1 s. On the whole test area: 5,023 files; the 2 single-copy

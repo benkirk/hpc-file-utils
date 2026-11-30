@@ -44,7 +44,7 @@ def scans(tmp_path):
     write_scan(d, "20261122", "lab", [line(5, 50, "1111", "2222")])
     write_scan(d, "20261122", "univ", [])
     write_scan(d, "20261129", "lab", [
-        line(30, 300, "1454", "1133", m="FMUVWXYAoRc+Eu"),
+        line(30, 300, "9901", "9902", m="FMUVWXYAoRc+Eu"),
         line(7, 70),                                            # resident: no tape
         line(9, 90, "1467", "_NULL_", path="/gpfs/csfs1/lab/old one -- copy"),
         line(8, 80, path="/gpfs/csfs1/lab/x tape0=1234 tape1=5678"),   # only looks like one
@@ -54,9 +54,9 @@ def scans(tmp_path):
 
 
 def test_parse_row_reads_the_fields_before_the_path():
-    assert parse_row(line(30, 300, "1454", "1133")) == (30, 300, "1454", "1133")
+    assert parse_row(line(30, 300, "9901", "9902")) == (30, 300, "9901", "9902")
     assert parse_row(line(9, 90, "1467")) == (9, 90, "1467", "-")
-    assert parse_row(line(9, 90, "_NULL_", "1133").encode()) == (9, 90, "-", "1133")
+    assert parse_row(line(9, 90, "_NULL_", "9902").encode()) == (9, 90, "-", "9902")
     assert parse_row(line(7, 70)) is None
     assert parse_row(line(8, 80, path="/x -- tape0=1234 tape1=5678")) is None
     assert parse_row("[I] A total of 463 files\n") is None
@@ -75,7 +75,7 @@ def test_build_writes_the_newest_dates_tape_rows_sorted_by_inode(scans):
     assert os.path.basename(path) == "csfs1-tapes-20261129.idx"
     header, rows = read_index(path)
     assert header.startswith("# glade_hsm2 tape index v1 scan=20261129 fs=csfs1 scans=2 rows=3 ")
-    assert rows == [["9", "90", "1467", "-"], ["30", "300", "1454", "1133"],
+    assert rows == [["9", "90", "1467", "-"], ["30", "300", "9901", "9902"],
                     ["4800000001", "2122610369", "0001", "0002"]]
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o644
     assert sorted(os.listdir(out)) == ["csfs1-tapes-20261129.idx"]     # no temporary left
@@ -149,7 +149,7 @@ def test_lookup_joins_by_inode_and_generation(scans):
     keys = {(30, 300), (9, 90), (30, 999), (12345, 1)}   # (30, 999): the inode reused
     r = lookup(keys, index_dir=str(out), fs="csfs1", now=now)
     assert r.note is None and r.scan_date == "20261129" and 1 < r.age_days < 2
-    assert r.tapes == {(30, 300): ("1454", "1133"), (9, 90): ("1467", "-")}
+    assert r.tapes == {(30, 300): ("9901", "9902"), (9, 90): ("1467", "-")}
     assert lookup(set(), index_dir=str(out), fs="csfs1", now=now).tapes == {}
 
 
@@ -173,7 +173,7 @@ def test_lookup_reads_the_setting(scans, monkeypatch):
     build(scan_dir=str(d), out_dir=str(out), fs="csfs1", log=lambda m: None)
     monkeypatch.setenv("GLADE_HSM_TAPE_INDEX_DIR", str(out))
     now = time.mktime((2026, 11, 30, 12, 0, 0, 0, 0, -1))
-    assert lookup({(30, 300)}, now=now).tapes == {(30, 300): ("1454", "1133")}
+    assert lookup({(30, 300)}, now=now).tapes == {(30, 300): ("9901", "9902")}
     monkeypatch.setenv("GLADE_HSM_TAPE_INDEX_DIR", "")
     assert "off" in lookup({(30, 300)}, now=now).note
 

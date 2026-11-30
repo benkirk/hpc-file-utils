@@ -378,7 +378,7 @@ def test_manifest_with_gpfs_attributes_and_tapes(cold, tmp_path, monkeypatch, ca
         str(run / "sub" / "deep" / "c.txt"): (30, 8, 0, 1, 1005, 15),   # not immutable
     })
     today = time.strftime("%Y%m%d")
-    write_index(tmp_path.resolve(), today, [(1001, 11, "1454", "1133"), (1002, 12, "1454", "0042"),
+    write_index(tmp_path.resolve(), today, [(1001, 11, "9901", "9902"), (1002, 12, "9901", "0042"),
                                             (1003, 13, "0007", "-"), (1004, 99, "9999", "-")])
     ctx = Context(log_dir=str(logs), gpfs=fake, threads=4, progress=False)
     rc = delete.do_delete(ctx, [str(run), one], yes_delete=7)
@@ -391,15 +391,15 @@ def test_manifest_with_gpfs_attributes_and_tapes(cold, tmp_path, monkeypatch, ca
     assert lines[0].startswith("# glade_hsm2 delete manifest v1 ") and lines[0].endswith(
         f"scan={today}")
     rows = {ln.split("\t")[-1]: ln.split("\t")[:-1] for ln in lines[2:]}
-    assert rows[off] == ["offline", str(200 * MiB), "1001", "11", "2", "1454", "1133"]
-    assert rows[pre] == ["premigrated", "10", "1002", "12", "2", "1454", "0042"]
+    assert rows[off] == ["offline", str(200 * MiB), "1001", "11", "2", "9901", "9902"]
+    assert rows[pre] == ["premigrated", "10", "1002", "12", "2", "9901", "0042"]
     assert rows[one] == ["offline", str(200 * MiB), "1003", "13", "1", "0007", "-"]
     assert rows[mig] == ["offline", "20", "1004", "14", "2", "-", "-"]     # gen differs
     assert rows[str(run / "sub" / "deep" / "c.txt")][:5] == ["resident", "30", "1005", "15", "0"]
     log = (logs / man.replace(".manifest", ".log"))
     assert stat.S_IMODE(log.stat().st_mode) == 0o644
     text = log.read_text()
-    assert f"tape 1454: {200 * MiB + 10:,} bytes" in text
+    assert f"tape 9901: {200 * MiB + 10:,} bytes" in text
     assert "1 tape-backed files with tapes unknown" in text
     assert "deleted '" in text and "manifest: '" in text
     out = capsys.readouterr().out
