@@ -23,6 +23,8 @@ DEFAULT_TTY = "/dev/tty"
 DEFAULT_MMCHATTR = "/usr/lpp/mmfs/bin/mmchattr"
 DEFAULT_CLEAR_JOBS = 8
 DEFAULT_FILESYSTEM = "csfs1"
+DEFAULT_MMLSSNAPSHOT = "/usr/lpp/mmfs/bin/mmlssnapshot"
+DEFAULT_DELETE_JOBS = 8
 DEFAULT_SCAN_DIR = "/glade/u/hdig/reports/logs"
 DEFAULT_TAPE_INDEX_DIR = "/glade/u/apps/opt/hpc-file-utils/tape-index"
 DEFAULT_BLOCKSIZE = 512
@@ -59,6 +61,12 @@ SETTINGS = (
             "empty: no tape lookup"),
     Setting("GLADE_HSM_SCAN_DIR", f"`{DEFAULT_SCAN_DIR}`",
             "the weekly metadata scans `tapeindex` reads"),
+    Setting("GLADE_HSM_MMLSSNAPSHOT", f"`{DEFAULT_MMLSSNAPSHOT}`",
+            "what delete runs to make sure the file system has no snapshot"),
+    Setting("GLADE_HSM_DELETE_JOBS", f"{DEFAULT_DELETE_JOBS}",
+            "unlink batches delete runs at once"),
+    Setting("GLADE_HSM_DELETE_TEST_ANYWHERE", "unset",
+            "tests only: `1` lets delete act outside `COLD_STORAGE*` (still on Campaign Storage)"),
     Setting("GPFS_BLOCKSIZE", f"{DEFAULT_BLOCKSIZE}",
             "bytes per allocated block, as in bash"),
     Setting("HSM_THRESHOLD_SIZE_CHECK", "100 MiB − 10",
@@ -115,6 +123,18 @@ def tape_index_dir():
 
 def scan_dir():
     return os.environ.get("GLADE_HSM_SCAN_DIR", DEFAULT_SCAN_DIR)
+
+
+def mmlssnapshot_path():
+    return os.environ.get("GLADE_HSM_MMLSSNAPSHOT", DEFAULT_MMLSSNAPSHOT)
+
+
+def delete_jobs():
+    return int(os.environ.get("GLADE_HSM_DELETE_JOBS", DEFAULT_DELETE_JOBS))
+
+
+def delete_test_anywhere():
+    return os.environ.get("GLADE_HSM_DELETE_TEST_ANYWHERE", "") == "1"
 
 
 def c_locale_env():

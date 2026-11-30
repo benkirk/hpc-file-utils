@@ -5,13 +5,17 @@ import os
 import pytest
 
 FAKE_MMCHATTR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_mmchattr.sh")
+FAKE_MMLSSNAPSHOT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "fake_mmlssnapshot.sh")
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     """A campaign root and a log_dir under tmp_path (realpath: macOS /var -> /private/var).
     GLADE_HSM_MMCHATTR points nowhere, so no test can run a real mmchattr (recall then lists
-    every resident immutable file for the service); fake_mmchattr installs the fake."""
+    every resident immutable file for the service); fake_mmchattr installs the fake.
+    GLADE_HSM_MMLSSNAPSHOT is a fake that reports no snapshot (FAKE_MMLSSNAPSHOT_MODE
+    changes that), and the tape index directory is an empty one under tmp_path."""
     base = tmp_path.resolve()
     camp = base / "campaign"
     logs = base / "logs"
@@ -23,6 +27,12 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("GLADE_HSM_STATUS_FILE", str(base / "hsm.status"))
     monkeypatch.setenv("GLADE_HSM_MMCHATTR", str(base / "no-mmchattr"))
     monkeypatch.delenv("GLADE_HSM_LOCAL_IMMUTABLE", raising=False)
+    monkeypatch.setenv("GLADE_HSM_MMLSSNAPSHOT", FAKE_MMLSSNAPSHOT)
+    monkeypatch.delenv("FAKE_MMLSSNAPSHOT_MODE", raising=False)
+    (base / "tape-index").mkdir()
+    monkeypatch.setenv("GLADE_HSM_TAPE_INDEX_DIR", str(base / "tape-index"))
+    monkeypatch.setenv("GLADE_HSM_SCAN_DIR", str(base / "no-scans"))
+    monkeypatch.delenv("GLADE_HSM_DELETE_TEST_ANYWHERE", raising=False)
     return camp, logs
 
 

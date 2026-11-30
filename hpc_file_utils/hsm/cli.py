@@ -1,8 +1,8 @@
 """glade_hsm2: the Python glade_hsm (console script, see [project.scripts]).
 
-Implemented: status, inspect (read-only) and recall (which also makes resident immutable
-files writable); migrate still points at the bash
-glade_hsm. See hpc_file_utils/hsm/README.md.
+Implemented: status, inspect (read-only), recall (which also makes resident immutable
+files writable), delete (Phase 4), and tapeindex (the operators' weekly tape index);
+migrate still points at the bash glade_hsm. See hpc_file_utils/hsm/README.md.
 """
 
 import argparse
@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from hpc_file_utils.hsm import PROG
+from hpc_file_utils.hsm import delete as dl
 from hpc_file_utils.hsm import recall as rc_
 from hpc_file_utils.hsm import status as st
 from hpc_file_utils.hsm import tapescan
@@ -21,7 +22,7 @@ from hpc_file_utils.hsm.paths import PathError, resolve_all, writable_log_dir
 
 DEFAULT_THREADS = 16
 
-USAGE = f"Usage: {PROG} <migrate|recall|status|inspect> <subcommand options> <dirname(s)> <filename(s)>"
+USAGE = f"Usage: {PROG} <migrate|recall|delete|status|inspect> <subcommand options> <dirname(s)> <filename(s)>"
 
 HELP = {
     "migrate": f"""\
@@ -73,6 +74,28 @@ Usage: {PROG} recall <dirname(s)> <filename(s)>
   same 7 days); the HSM service clears the rest. --no-local-immutable leaves them all to
   the service. Recalls normally start within about 30 minutes; follow them with
   {PROG} status.
+""",
+    "delete": f"""\
+Usage: {PROG} delete <dirname(s)> <filename(s)> [--dry-run [--list FILE]] [--yes-delete N]
+
+  Deletes data under "/COLD_STORAGE/" paths for good, offline files included, without
+  recalling it first.
+
+   Example:
+
+      {PROG} delete --dry-run /glade/campaign/mylab/myproj/COLD_STORAGE/old_runs/
+      {PROG} delete /glade/campaign/mylab/myproj/COLD_STORAGE/old_runs/
+
+  Every argument must be in or under a "/COLD_STORAGE/" directory; a COLD_STORAGE
+  directory itself is emptied but kept. Immutable files are made writable first
+  (yours, or any you can write); those you cannot write are left in place.
+  Shows what would go (files by state, data, and the tapes the deleted copies are on),
+  then asks you to type the number of files. There is no -f: scripts run --dry-run
+  first, then --yes-delete N, which deletes only if exactly N files are found.
+  --dry-run deletes and writes nothing (--list FILE: what would be deleted, with tapes).
+  Refuses while the file system has a snapshot (it would recall everything deleted).
+  Tape space is reclaimed later by the HSM admins; a manifest of what was deleted is
+  left in the request directory for them.
 """,
     "status": f"""\
 Usage: {PROG} status <dirname(s)> <filename(s)>
@@ -169,8 +192,17 @@ def build_parser():
                                 description="Campaign Storage HSM front end (Python glade_hsm).")
     sub = p.add_subparsers(dest="mode", metavar="<migrate|recall|status|inspect>")
     for mode, text in HELP.items():
-        sub.add_parser(mode, parents=[common], usage=argparse.SUPPRESS, description=text,
-                       formatter_class=argparse.RawDescriptionHelpFormatter)
+        sp = sub.add_parser(mode, parents=[common], usage=argparse.SUPPRESS, description=text,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
+        if mode == "delete":
+            sp.add_argument("--dry-run", action="store_true",
+                            help="show what would be deleted; delete and write nothing")
+            sp.add_argument("--list", metavar="FILE",
+                            help="with --dry-run: write what would be deleted to FILE")
+            sp.add_argument("--yes-delete", type=int, metavar="N",
+                            help="delete without asking, only if exactly N files are found")
+            sp.add_argument("--no-tape-index", action="store_true",
+                            help="do not look up the tapes of the deleted files")
     ti = sub.add_parser("tapeindex", usage=argparse.SUPPRESS, description=TAPEINDEX_HELP,
                         formatter_class=argparse.RawDescriptionHelpFormatter)
     ti.add_argument("--scan-dir", help="the weekly scans (default GLADE_HSM_SCAN_DIR)")
@@ -189,6 +221,37 @@ def do_tapeindex(args):
         note(f"{PROG} tapeindex: {exc}")
         return 1
     return 0
+
+
+def _delete(args, ld):
+    """delete takes the raw paths (its guard rails refuse symlinks and duplicates rather
+    than resolve and drop them) and has no -f."""
+    if args.force:
+        note(f"{PROG} delete: there is no -f/--force; run --dry-run, then --yes-delete N")
+        return 2
+    if args.list and not args.dry_run:
+        note(f"{PROG} delete: --list goes with --dry-run")
+        return 2
+    if args.dry_run and args.yes_delete is not None:
+        note(f"{PROG} delete: --dry-run and --yes-delete do not go together")
+        return 2
+    ctx = Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,
+                  verbose=args.verbose, json=args.json)
+    previous = _exit_on_signals()
+    try:
+        rc = dl.do_delete(ctx, args.paths, dry_run=args.dry_run, list_path=args.list,
+                          yes_delete=args.yes_delete, tape_index=not args.no_tape_index)
+    except KeyboardInterrupt:
+        note(f"\n{PROG} delete: interrupted")
+        rc = 130
+    finally:
+        _restore_signals(previous)
+    if args.json:
+        json.dump({"tool": PROG, "mode": "delete", "log_dir": ld,
+                   "gpfs": ctx.gpfs is not None, "threads": args.threads,
+                   "results": ctx.records}, sys.stdout, indent=1)
+        print()
+    return rc
 
 
 def main(argv=None):
@@ -217,13 +280,15 @@ def main(argv=None):
     if not args.paths:
         note(f"{PROG} {args.mode} : No arguments specified\n\n{USAGE}")
         return 1
+    if args.threads < 1:
+        note(f"{PROG}: --threads must be at least 1")
+        return 1
+    if args.mode == "delete":
+        return _delete(args, ld)
     try:
         targets = resolve_all(args.paths, PROG)
     except PathError as exc:
         note(exc)
-        return 1
-    if args.threads < 1:
-        note(f"{PROG}: --threads must be at least 1")
         return 1
 
     ctx = Context(log_dir=ld, gpfs=load_gpfs(), threads=args.threads,

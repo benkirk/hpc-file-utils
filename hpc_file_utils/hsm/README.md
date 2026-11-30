@@ -183,6 +183,9 @@ two heuristic knobs once, as it starts). This table is its `SETTINGS`;
 | `GLADE_HSM_FILESYSTEM` | `csfs1` | Campaign Storage's GPFS file system: the scans' and the tape index's names |
 | `GLADE_HSM_TAPE_INDEX_DIR` | `/glade/u/apps/opt/hpc-file-utils/tape-index` | where the weekly tape index is (delete reads it, `tapeindex` writes it); empty: no tape lookup |
 | `GLADE_HSM_SCAN_DIR` | `/glade/u/hdig/reports/logs` | the weekly metadata scans `tapeindex` reads |
+| `GLADE_HSM_MMLSSNAPSHOT` | `/usr/lpp/mmfs/bin/mmlssnapshot` | what delete runs to make sure the file system has no snapshot |
+| `GLADE_HSM_DELETE_JOBS` | 8 | unlink batches delete runs at once |
+| `GLADE_HSM_DELETE_TEST_ANYWHERE` | unset | tests only: `1` lets delete act outside `COLD_STORAGE*` (still on Campaign Storage) |
 | `GPFS_BLOCKSIZE` | 512 | bytes per allocated block, as in bash |
 | `HSM_THRESHOLD_SIZE_CHECK` | 100 MiB − 10 | the size heuristic's threshold in bytes, as in bash |
 
