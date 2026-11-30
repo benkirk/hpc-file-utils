@@ -274,8 +274,9 @@ It greps every scan (`GLADE_HSM_SCAN_DIR`) once for rows with a tape and writes
 `# glade_hsm2 tape index v1 scan=<YYYYMMDD> fs=csfs1 scans=<n> rows=<n> built=<ts>`, then
 `ino gen tape0 tape1` per row, sorted by inode. Inode numbers are unique across the file
 system, so one index serves every fileset. It refuses scans modified in the last 10 minutes,
-a date with fewer filesets than the one before it, and a date already indexed, and keeps the
-newest 4. On the 2026-11-29 scans (1.25 TB) it found 3.6M rows, a 110 MB index, in about 30
+a date with fewer filesets than the one before it (exit status 1), says "already indexed"
+and exits 0 for a date it has done, and keeps the newest 4. So a second, later run on the
+same Sunday is safe, and catches a week whose scans were late. On the 2026-11-29 scans (1.25 TB) it found 3.6M rows, a 110 MB index, in about 30
 minutes; a delete reads it in about 2 s.
 
 ## Environment

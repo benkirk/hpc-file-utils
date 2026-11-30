@@ -102,7 +102,7 @@ def test_build_refuses_a_date_already_indexed_and_keeps_the_newest(scans):
     build(scan_dir=str(d), out_dir=str(out), fs="csfs1", keep=3, log=lambda m: None)
     assert sorted(os.listdir(out)) == [f"csfs1-tapes-{x}.idx"
                                        for x in ("20261115", "20261122", "20261129")]
-    with pytest.raises(BuildError, match="exists"):
+    with pytest.raises(tapescan.AlreadyBuilt, match="exists"):
         build(scan_dir=str(d), out_dir=str(out), fs="csfs1", log=lambda m: None)
 
 
@@ -183,6 +183,12 @@ def test_cli_tapeindex(scans, monkeypatch, capsys):
     monkeypatch.setenv("log_dir", "/nonexistent")          # tapeindex needs no log_dir
     assert cli.main(["tapeindex", "--scan-dir", str(d), "--out-dir", str(out)]) == 0
     assert os.listdir(out) == ["csfs1-tapes-20261129.idx"]
-    assert cli.main(["tapeindex", "--scan-dir", str(d), "--out-dir", str(out)]) == 1
-    assert "exists" in capsys.readouterr().err
+    capsys.readouterr()
+    # the second crontab line, after a good first run: nothing to do, and no failure
+    assert cli.main(["tapeindex", "--scan-dir", str(d), "--out-dir", str(out)]) == 0
+    assert "already indexed" in capsys.readouterr().err
+    assert os.listdir(out) == ["csfs1-tapes-20261129.idx"]
+    # a refusal still fails, so the first line's log shows it
+    assert cli.main(["tapeindex", "--scan-dir", str(d), "--out-dir", str(out),
+                     "--date", "20260101"]) == 1
     assert tapescan.KEEP == 4

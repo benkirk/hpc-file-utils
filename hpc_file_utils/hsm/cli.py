@@ -217,6 +217,9 @@ def do_tapeindex(args):
     try:
         tapescan.build(scan_dir=args.scan_dir, out_dir=args.out_dir, date=args.date,
                        keep=args.keep)
+    except tapescan.AlreadyBuilt as exc:
+        note(f"{PROG} tapeindex: already indexed ({exc}); nothing to do")
+        return 0
     except (tapescan.BuildError, OSError, subprocess.CalledProcessError) as exc:
         note(f"{PROG} tapeindex: {exc}")
         return 1

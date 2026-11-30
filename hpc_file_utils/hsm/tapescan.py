@@ -93,6 +93,10 @@ class BuildError(Exception):
     """The index cannot be built from these scans: the message is for the operator."""
 
 
+class AlreadyBuilt(BuildError):
+    """This date's index exists: nothing to do (a second crontab line reruns safely)."""
+
+
 def _extract(scan, out, timeout):
     """Write "ino gen tape0 tape1" for every row of scan with a tape to the open file out;
     returns the row count."""
@@ -127,7 +131,7 @@ def build(scan_dir=None, out_dir=None, fs=None, date=None, keep=KEEP, now=None,
     """Build <fs>-tapes-<date>.idx in out_dir from the scans of date (default: the newest
     date). Returns the index's path. Refuses (BuildError) a date with fewer filesets than
     the date before it, a scan modified in the last min_scan_age seconds (still being
-    written), or a date already indexed. Keeps the newest keep indexes.
+    written), or a date already indexed (AlreadyBuilt). Keeps the newest keep indexes.
     The file appears complete or not at all (written under a dot-name, then renamed)."""
     log = log or (lambda m: print(m, flush=True))      # a cron's log shows each scan as done
     scan_dir = settings.scan_dir() if scan_dir is None else scan_dir
@@ -162,7 +166,7 @@ def build(scan_dir=None, out_dir=None, fs=None, date=None, keep=KEEP, now=None,
                          f"{min_scan_age} s: it may still be being written")
     final = os.path.join(out_dir, f"{fs}-tapes-{date}.idx")
     if os.path.lexists(final):
-        raise BuildError(f"{final} exists")
+        raise AlreadyBuilt(f"{final} exists")
 
     rows = 0
     t0 = time.monotonic()
