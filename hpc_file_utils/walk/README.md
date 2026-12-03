@@ -515,7 +515,10 @@ allowed root always stays. To keep a level of the tree, give its directories as 
 roots.
 
 **Not guarded:** the moment between an entry's `lstat` and its unlink, in which it can still
-be read; a directory renamed elsewhere while a rank holds it open, whose listed names are
+be read; a file deleted and written again that got the same inode number, the same size, and
+its old mtime and atime back (`cp -p` of another file of that size), which is the listed file
+to this check (only its ctime would tell, and ctime also moves when another hard link of a
+file is removed, which would leave every link but one); a directory renamed elsewhere while a rank holds it open, whose listed names are
 still rechecked and removed there until the rank's batch ends; and, for
 `--rmdir-empty-parents`, a directory higher up swapped for a symlink before an empty
 directory below it is removed.

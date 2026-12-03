@@ -343,9 +343,9 @@ def test_what_changed_or_was_read_since_the_index_is_skipped_with_the_reason(wal
     os.utime(root / "v1" / "a.nc", (old + DAY, old))                 # read since
     (root / "v1" / "b.nc").write_bytes(b"rewritten, longer")           # changed
     os.utime(root / "v1" / "b.nc", (old, old))
-    (root / "v2" / "c.nc").unlink()                                    # gone, and back as another file
-    (root / "v2" / "c.nc").write_bytes(b"another")
-    os.utime(root / "v2" / "c.nc", (old, old))
+    (root / "v2" / "c.nc").unlink()                                    # gone, and back as another file of that size,
+    (root / "v2" / "c.nc").write_bytes(b"another")                     # written today; Linux may give it the inode
+    os.utime(root / "v2" / "c.nc", (old, os.stat(root / "v2" / "c.nc").st_mtime))   # number back, so the mtime tells
     (root / "v2" / "deep" / "er" / "d.nc").unlink()                   # gone
     (root / "keep" / "k.nc").chmod(0o600)                              # ctime moves: not a reason
     # v1/link.nc is as listed, but it was made today and the filter wants older
