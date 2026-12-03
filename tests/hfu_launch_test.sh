@@ -54,7 +54,7 @@ check()
     local env=()
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
-    got="$(cd "${tmp}/work" && env -u NCAR_HOST -u PBS_JOBID -u PBS_NODEFILE -u NCPUS "${env[@]}" \
+    got="$(cd "${tmp}/work" && env -u NCAR_HOST -u PBS_JOBID -u PBS_NODEFILE -u HFU_LAUNCH_CORES "${env[@]}" \
            bash "${launch}" --print "$@" 2>"${tmp}/stderr")" || { echo "FAIL ${name}: exit $?: $(cat "${tmp}/stderr")"; fails=$((fails + 1)); return; }
     got="${got% }"
     if [[ ${got} == "${want}" ]]; then
@@ -72,7 +72,7 @@ refuse()
     local env=()
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
-    out="$(cd "${tmp}/work" && env -u NCAR_HOST -u PBS_JOBID -u PBS_NODEFILE -u NCPUS "${env[@]}" \
+    out="$(cd "${tmp}/work" && env -u NCAR_HOST -u PBS_JOBID -u PBS_NODEFILE -u HFU_LAUNCH_CORES "${env[@]}" \
            bash "${launch}" "$@" 2>"${tmp}/stderr")"
     rc=$?
     if [[ ${rc} -eq 2 && -z ${out} ]] && grep -q -F -e "${message}" "${tmp}/stderr"; then
@@ -83,7 +83,8 @@ refuse()
 }
 
 pals="mpiexec --no-transfer"
-host=(STUB_MODE=host PBS_JOBID=1.x NCPUS=128)
+# NCPUS=1 is what a job on derecho has (the chunk's ompthreads): the depth must not come from it
+host=(STUB_MODE=host PBS_JOBID=1.x NCPUS=1 OMP_NUM_THREADS=1 HFU_LAUNCH_CORES=128)
 
 # cray-mpich under PALS: the depth follows the job's shape, at most 4
 check "host: 32 ranks a node"   "${pals} --cpu-bind depth --depth 4 ${tool} --dirs /x" -- "${host[@]}" "PBS_NODEFILE=$(nodefile 32 2)" -- walkfind --dirs /x
@@ -95,14 +96,25 @@ check "host: --bind none"       "${pals} --cpu-bind none ${tool}"               
 check "host: --np and --mpi"    "${pals} --cpu-bind depth --depth 1 -n 3 --line-buffer -l ${tool}" -- "${host[@]}" "PBS_NODEFILE=$(nodefile 128 1)" -- --np 3 --mpi "--line-buffer -l" walkfind
 check "host: --print outside a job" "${pals} --cpu-bind depth --depth 3 ${tool}"       -- STUB_MODE=host -- --depth 3 walkfind
 
-# conda-forge Open MPI: -x PATH, the job's hosts, no binding of ours unless asked
+# without HFU_LAUNCH_CORES the cores are counted here: whatever this machine has, a depth
+# from 1 to 4 comes out, and one rank a node with OMP_NUM_THREADS=1 is never held to 1 by it
+got="$(cd "${tmp}/work" && env -u NCAR_HOST -u HFU_LAUNCH_CORES STUB_MODE=host OMP_NUM_THREADS=1 NCPUS=1 \
+       "PBS_NODEFILE=$(nodefile 1 1)" bash "${launch}" --print walkfind 2>/dev/null)"
+cores="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
+if [[ ${got} =~ ^"${pals} --cpu-bind depth --depth "([1-4])" " ]] && { (( cores < 4 )) || [[ ${BASH_REMATCH[1]} -ge 2 ]]; }; then
+    echo "ok   host: the cores are counted, not read from NCPUS (depth ${BASH_REMATCH[1]} of ${cores} CPUs here)"
+else
+    echo "FAIL host: counting the cores: ${got}"; fails=$((fails + 1))
+fi
+
+# conda-forge Open MPI: -x PATH, the job's hosts, and no binding unless a depth is asked for
 nf="$(nodefile 16 2)"
-check "conda: in a job"         "mpiexec -x PATH --hostfile ${nf} ${tool} --dirs /x"   -- STUB_MODE=conda "PBS_NODEFILE=${nf}" NCAR_HOST=casper -- walkfind --dirs /x
-check "conda: no job"           "mpiexec -x PATH ${tool}"                              -- STUB_MODE=conda -- walkfind
+check "conda: in a job"         "mpiexec -x PATH --hostfile ${nf} --bind-to none ${tool} --dirs /x"   -- STUB_MODE=conda "PBS_NODEFILE=${nf}" NCAR_HOST=casper -- walkfind --dirs /x
+check "conda: no job"           "mpiexec -x PATH --bind-to none ${tool}"                              -- STUB_MODE=conda -- walkfind
 check "conda: --depth"          "mpiexec -x PATH --map-by slot:PE=2 --bind-to core ${tool}" -- STUB_MODE=conda -- --depth 2 walkfind
 check "conda: --bind none"      "mpiexec -x PATH --bind-to none ${tool}"               -- STUB_MODE=conda -- --bind none walkfind
-check "conda: --np and --mpi"   "mpiexec -x PATH -n 3 --oversubscribe ${tool}"         -- STUB_MODE=conda -- --np 3 --mpi --oversubscribe walkfind
-check "the tool's own options are its own" "mpiexec -x PATH ${tool} --print --depth 9 -h" -- STUB_MODE=conda -- walkfind --print --depth 9 -h
+check "conda: --np and --mpi"   "mpiexec -x PATH --bind-to none -n 3 --oversubscribe ${tool}"         -- STUB_MODE=conda -- --np 3 --mpi --oversubscribe walkfind
+check "the tool's own options are its own" "mpiexec -x PATH --bind-to none ${tool} --print --depth 9 -h" -- STUB_MODE=conda -- walkfind --print --depth 9 -h
 
 # refusals: exit 2 and nothing launched
 refuse "host: outside a PBS job"  "only inside a PBS job"      -- STUB_MODE=host  -- walkfind
@@ -133,6 +145,8 @@ rc=$?
 want="cwd=$(cd "${tmp}/work" && pwd)
 <-x>
 <PATH>
+<--bind-to>
+<none>
 <${tool}>
 <--name>
 <*.nc>

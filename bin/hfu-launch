@@ -6,8 +6,8 @@
 #
 #   ${HFU_ROOT}/bin/hfu-launch [options] <tool> [the tool's arguments...]
 #
-#   --depth N    CPUs per rank [the job's CPUs per rank on a node, at most 4]
-#   --bind none  no CPU binding at all (instead of --depth)
+#   --depth N    CPUs per rank [the node's cores per rank, at most 4]
+#   --bind none  no CPU binding at all (instead of --depth; what Open MPI gets anyway)
 #   --np N       ranks [what the launcher takes from the job]
 #   --mpi WORDS  more words for the launcher, split on blanks, after ours
 #   --print      show the command line and where the tool is; run nothing
@@ -21,12 +21,14 @@
 #   host   cray-mpich under PALS (derecho), inside a PBS job only:
 #            mpiexec --no-transfer --cpu-bind depth --depth N
 #   conda  conda-forge Open MPI (casper, laptops, CI):
-#            mpiexec -x PATH [--hostfile $PBS_NODEFILE]
-#          -x PATH because the env is active on this node only; no binding of ours unless
-#          --depth (--map-by slot:PE=N --bind-to core) or --bind none (--bind-to none)
+#            mpiexec -x PATH [--hostfile $PBS_NODEFILE] --bind-to none
+#          -x PATH because the env is active on this node only. Not bound, unless --depth
+#          (--map-by slot:PE=N --bind-to core): left to itself Open MPI gave each rank one
+#          CPU in a casper job, the ceiling the walk README's "CPU binding" is about
 #
-# NCAR_HOST names the host, as for config_env.sh. HFU_LAUNCH_CONFIG names another file
-# to source in place of etc/config_env.sh: the tests use it.
+# NCAR_HOST names the host, as for config_env.sh. Two more are for the tests:
+# HFU_LAUNCH_CONFIG names another file to source in place of etc/config_env.sh, and
+# HFU_LAUNCH_CORES says how many cores the node has.
 
 usage()
 {
@@ -85,17 +87,47 @@ fi
 source "${HFU_LAUNCH_CONFIG:-${root}/etc/config_env.sh}" 1>&2 || die "cannot activate ${root}"
 exe="$(command -v "${tool}")" || die "no ${tool} in ${root}'s environment"
 
-# depth_default : the CPUs a rank can have on a node of this job, at most 4 (the measured
-# sweet spot at 32 ranks a node; the walk README, "CPU binding"): the node's CPUs (PBS's
-# NCPUS, the chunk's ncpus) over the ranks PBS put on the first node.
+# cores_here : the cores this process may run on. PBS's NCPUS is no help: on derecho and
+# casper it is the chunk's ompthreads, 1, whatever its ncpus. So: the CPUs of our affinity
+# mask, which is the job's CPU set (nproc, less the OMP variables it would answer with),
+# over the hardware threads of a core (derecho: 256 over 2). HFU_LAUNCH_CORES says it
+# instead, for the tests.
+cores_here()
+{
+    local cpus siblings part parts threads=1
+    if [[ -n ${HFU_LAUNCH_CORES:-} ]]; then
+        echo "${HFU_LAUNCH_CORES}"
+        return
+    fi
+    cpus="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null)" \
+        || cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null)" || cpus=1
+    if [[ -r /sys/devices/system/cpu/cpu0/topology/thread_siblings_list ]]; then
+        read -r siblings < /sys/devices/system/cpu/cpu0/topology/thread_siblings_list     # "0,128" or "0-1"
+        IFS=, read -r -a parts <<< "${siblings}"
+        threads=0
+        for part in "${parts[@]}"; do
+            if [[ ${part} =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                threads=$(( threads + BASH_REMATCH[2] - BASH_REMATCH[1] + 1 ))
+            else
+                threads=$(( threads + 1 ))
+            fi
+        done
+        (( threads >= 1 )) || threads=1
+    fi
+    echo $(( cpus / threads >= 1 ? cpus / threads : 1 ))
+}
+
+# depth_default : the cores a rank can have on a node of this job, at most 4 (the measured
+# sweet spot at 32 ranks a node; the walk README, "CPU binding"): this node's cores over
+# the ranks PBS put on the first node.
 depth_default()
 {
-    local cpus ranks=1 d
-    cpus="${NCPUS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+    local cores ranks=1 d
+    cores="$(cores_here)"
     if [[ -r ${PBS_NODEFILE:-} ]]; then
         ranks="$(grep -c -x -F -e "$(head -n 1 "${PBS_NODEFILE}")" "${PBS_NODEFILE}")"
     fi
-    d=$(( cpus / (ranks > 0 ? ranks : 1) ))
+    d=$(( cores / (ranks > 0 ? ranks : 1) ))
     (( d > 4 )) && d=4
     (( d < 1 )) && d=1
     echo "${d}"
@@ -115,10 +147,10 @@ case "${HFU_MPI_MODE:-conda}" in
     conda)
         launch=(mpiexec -x PATH)
         [[ -n ${PBS_NODEFILE:-} ]] && launch+=(--hostfile "${PBS_NODEFILE}")
-        if [[ ${bind} == none ]]; then
-            launch+=(--bind-to none)
-        elif [[ -n ${depth} ]]; then
+        if [[ -n ${depth} ]]; then
             launch+=(--map-by "slot:PE=${depth}" --bind-to core)
+        else
+            launch+=(--bind-to none)
         fi
         ;;
     *)  die "HFU_MPI_MODE='${HFU_MPI_MODE}' after ${HFU_LAUNCH_CONFIG:-etc/config_env.sh}: expected host or conda" ;;

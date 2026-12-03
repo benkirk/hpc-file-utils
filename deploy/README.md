@@ -93,12 +93,14 @@ built with:
 | env | command |
 |---|---|
 | Derecho (cray-mpich, PALS) | `mpiexec --no-transfer --cpu-bind depth --depth N <tool> ...` |
-| Casper, a laptop (conda-forge Open MPI) | `mpiexec -x PATH --hostfile $PBS_NODEFILE <tool> ...` |
+| Casper, a laptop (conda-forge Open MPI) | `mpiexec -x PATH --hostfile $PBS_NODEFILE --bind-to none <tool> ...` |
 
-- **`--depth N`** is the CPUs per rank. On Derecho the default is what the job has per rank
-  on a node, at most 4: 4 at 32 ranks a node, 2 at 64, 1 at 128
-  (the walk README, ["CPU binding"](../hpc_file_utils/walk/README.md#cpu-binding)). With Open
-  MPI nothing is bound unless `--depth` is given (`--map-by slot:PE=N --bind-to core`).
+- **`--depth N`** is the CPUs per rank. On Derecho the default is the node's cores per rank,
+  at most 4: 4 at 32 ranks a node, 2 at 64, 1 at 128
+  (the walk README, ["CPU binding"](../hpc_file_utils/walk/README.md#cpu-binding)). The cores
+  are counted from the job's CPU set: PBS's `NCPUS` is 1 in a job on both hosts. With Open
+  MPI the default is `--bind-to none`, since left to itself it gave each rank one CPU in a
+  Casper job; `--depth N` binds there too (`--map-by slot:PE=N --bind-to core`).
   `--bind none` asks for no binding with either.
 - **`--np N`** runs N ranks, not all of the job's; **`--mpi WORDS`** adds launcher words
   (split on blanks).
