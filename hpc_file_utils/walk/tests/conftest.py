@@ -136,11 +136,13 @@ def console_script(app):
 
 
 def run_walk(app, dirs, cwd, nranks=4, args=(), timeout=120):
-    """Run a console script under mpiexec; never hangs longer than ``timeout``."""
+    """Run a console script under mpiexec; never hangs longer than ``timeout``. No ``dirs``:
+    no --dirs (the test gives --dirs-from in ``args``)."""
     cwd = Path(cwd)
     cwd.mkdir(parents=True, exist_ok=True)
-    cmd = mpiexec(nranks) + [console_script(app), "--progress", "0",
-                             *map(str, args), "--dirs", *map(str, dirs)]
+    cmd = mpiexec(nranks) + [console_script(app), "--progress", "0", *map(str, args)]
+    if dirs:
+        cmd += ["--dirs", *map(str, dirs)]
     env = dict(os.environ, TZ="UTC", PYTHONDONTWRITEBYTECODE="1")
     t0 = time.monotonic()
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
@@ -150,7 +152,7 @@ def run_walk(app, dirs, cwd, nranks=4, args=(), timeout=120):
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
-        _kill_tree(proc, str(dirs[0]))
+        _kill_tree(proc, str(dirs[0] if dirs else cwd))
         out, err = proc.communicate()
     return WalkResult(cmd, cwd, proc.returncode, out.decode(errors="surrogateescape"),
                       err.decode(errors="surrogateescape"), timed_out, time.monotonic() - t0)

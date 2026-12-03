@@ -113,8 +113,8 @@ def test_a_big_directory_is_unlinked_by_several_ranks(walk, tmp_path):
 
 @pytest.mark.mpi
 @pytest.mark.parametrize("dry", [True, False], ids=["dry-run", "real"])
-def test_many_targets_and_the_summary_json(walk, tmp_path, dry):
-    """--summary-json says what the summary line says."""
+def test_many_targets_from_a_file_and_the_summary_json(walk, tmp_path, dry):
+    """--dirs-from gives the targets; --summary-json says what the summary line says."""
     root = tmp_path / "allowed"
     targets = [root / f"v{i:03d}" for i in range(40)]
     for t in targets:
@@ -124,8 +124,10 @@ def test_many_targets_and_the_summary_json(walk, tmp_path, dry):
     (root / "keep").mkdir()
     (root / "keep" / "b.dat").write_bytes(b"x")
     run = tmp_path / "run"
-    r = walk.run("walkrm", targets, cwd=run, args=["--allowed-root", root, "--summary-json", "s.json",
-                                                   *(["--dry-run"] if dry else [])])
+    run.mkdir()
+    (run / "targets.txt").write_text("".join(f"{t}\n" for t in targets))
+    r = walk.run("walkrm", [], cwd=run, args=["--allowed-root", root, "--dirs-from", "targets.txt",
+                                              "--summary-json", "s.json", *(["--dry-run"] if dry else [])])
     assert r.ok, r.report()
     s = json.loads((run / "s.json").read_text())
     files, dirs = r.ints(DRY_RE if dry else REMOVED_RE)[:2]

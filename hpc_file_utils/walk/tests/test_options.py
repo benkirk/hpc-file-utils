@@ -1,5 +1,7 @@
 """Option parsing (no MPI; the CLI runs it on rank 0 only)."""
 
+import os
+
 import pytest
 
 from hpc_file_utils.walk.common.options import parse_options
@@ -96,6 +98,44 @@ def test_dirs_required(capsys):
 def test_missing_directory(tmp_path):
     with pytest.raises(FileNotFoundError, match="no such directory"):
         parse_options("walkstat", ["--dirs", str(tmp_path / "nope")])
+
+
+def test_dirs_from_a_file(tmp_path, capsys):
+    """--dirs-from: one directory per line as written, empty lines skipped, after --dirs."""
+    a, b = tmp_path / "a", tmp_path / "with space "
+    a.mkdir(), b.mkdir()
+    listed = tmp_path / "dirs.txt"
+    listed.write_bytes(os.fsencode(f"{a}\n\n{b}\n"))
+    assert parse_options("walkstat", ["--dirs-from", str(listed)]).dirs == [str(a), str(b)]
+    assert parse_options("walkstat", ["--dirs", str(tmp_path), "--dirs-from", str(listed)]).dirs == [str(tmp_path), str(a), str(b)]
+    with pytest.raises(FileNotFoundError, match="--dirs-from: cannot read"):
+        parse_options("walkstat", ["--dirs-from", str(tmp_path / "nope.txt")])
+    listed.write_text(f"{a}\n{tmp_path / 'gone'}\n")
+    with pytest.raises(FileNotFoundError, match="no such directory"):
+        parse_options("walkstat", ["--dirs-from", str(listed)])
+    listed.write_text("\n")
+    with pytest.raises(SystemExit) as e:
+        parse_options("walkstat", ["--dirs-from", str(listed)])
+    assert e.value.code == 2 and "no directory to walk" in capsys.readouterr().err
+
+
+def test_walkrm_finds_a_target_inside_another_among_many(tmp_path, capsys):
+    """One target inside another is refused whatever sorts between them ('a-b' sorts between
+    'a' and 'a/c'), and many targets that are not nested are taken."""
+    for name in ("a/c", "a-b"):
+        (tmp_path / "root" / name).mkdir(parents=True)
+    root = tmp_path / "root"
+    base = ["--allowed-root", str(root)]
+    with pytest.raises(SystemExit) as e:
+        parse_options("walkrm", base + ["--dirs", str(root / "a-b"), str(root / "a/c"), str(root / "a")])
+    assert e.value.code == 2 and f"{root}/a/c is inside {root}/a: give the outer one only" in capsys.readouterr().err
+    many = [root / f"t{i:04d}" for i in range(3000)]
+    for d in many:
+        d.mkdir()
+    listed = tmp_path / "targets.txt"
+    listed.write_text("".join(f"{d}\n" for d in many))
+    a = parse_options("walkrm", base + ["--dirs", str(root / "a-b"), "--dirs-from", str(listed)])
+    assert len(a.dirs) == 3001 and a.dirs[0] == os.path.realpath(root / "a-b")
 
 
 def test_summary_json_names_a_file_and_removes_an_earlier_one(tmp_path, capsys):

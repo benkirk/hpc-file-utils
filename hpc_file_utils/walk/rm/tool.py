@@ -65,10 +65,13 @@ class RmTool(Tool):
             if real in targets:
                 parser.error(f'{d} ({real}) is given twice')
             targets.append(real)
-        for a in targets:
-            for b in targets:
-                if strictly_under(b, a):
-                    parser.error(f'{b} is inside {a}: give the outer one only')
+        given = set(targets)             # one inside another: by its ancestors, since --dirs-from can give thousands
+        for t in targets:
+            outer = os.path.dirname(t)
+            while outer != '/':
+                if outer in given:
+                    parser.error(f'{t} is inside {outer}: give the outer one only')
+                outer = os.path.dirname(outer)
         args.dirs_given = list(args.dirs)
         args.dirs = targets
         args.allowed_roots = roots

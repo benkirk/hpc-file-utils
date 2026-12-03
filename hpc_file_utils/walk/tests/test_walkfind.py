@@ -179,6 +179,18 @@ def test_summary_json_says_what_the_find_line_says(walk, golden_tree, tmp_path):
     assert not (tmp_path / "s.json.tmp").exists()
 
 
+def test_dirs_from_walks_every_directory_listed(walk, golden_tree, tmp_path):
+    roots = sorted(str(p) for p in Path(golden_tree.root).iterdir() if p.is_dir() and not p.is_symlink())
+    assert len(roots) > 1
+    (tmp_path / "roots.txt").write_bytes(b"".join(os.fsencode(d) + b"\n" for d in roots))
+    r = walk.run("walkfind", [], cwd=tmp_path, args=["--print0", "--output", "found.list", "--dirs-from", "roots.txt",
+                                                    "--summary-json", "s.json"])
+    assert r.ok, r.report()
+    listed = {os.fsdecode(p) for p in (tmp_path / "found.list").read_bytes().split(b"\0") if p}
+    assert listed == set().union(*(find(d) for d in roots))
+    assert json.loads((tmp_path / "s.json").read_text())["dirs"] == roots
+
+
 @pytest.mark.parametrize("args, message", [
     (["--prune-matches"], "--prune-matches needs --name"),
     (["--name", "a/b"], "cannot be empty or hold a '/'"),

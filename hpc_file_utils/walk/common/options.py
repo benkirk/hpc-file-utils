@@ -39,7 +39,8 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
                                      formatter_class=HelpFormatter)
 
     # the options every tool takes
-    parser.add_argument('-d', '--dirs', nargs='+', metavar='DIR', required=True, help=tool.dirs_help)
+    parser.add_argument('-d', '--dirs', nargs='+', metavar='DIR', default=[], help=tool.dirs_help + ' (required, unless --dirs-from gives them)')
+    parser.add_argument('--dirs-from', metavar='FILE', help='Take the directories from FILE, one per line, each line as written (no quoting, no escapes; empty lines are skipped): for more of them than a command line holds. With --dirs too, those come first')
     parser.add_argument('-p', '--progress', type=int, default=5, metavar='SECONDS', help='Seconds between progress lines; 0 or less prints none (default: 5)')
     parser.add_argument('-v', '--verbose', action='store_true', help='Print detailed information (per-rank counts, Manager counters)')
     parser.add_argument('--local-queue-max', default=1000, type=int, metavar='N', help='Subdirectories a worker keeps for itself; past this it sends the oldest half to the Manager (default: 1000)')
@@ -84,6 +85,11 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
         if os.path.lexists(args.summary_json):
             os.unlink(args.summary_json)
 
+    if args.dirs_from is not None:
+        args.dirs = args.dirs + read_dirs_file(args.dirs_from)
+    if not args.dirs:
+        parser.error('no directory to walk: give --dirs DIR [DIR ...] or --dirs-from FILE')
+
     # consistency checks
     if args.local_queue_max < 2:
         parser.error('--local-queue-max must be at least 2')
@@ -122,3 +128,14 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
     tool.check(parser, args)
     return args
 
+
+def read_dirs_file(name: str) -> list[str]:
+    """--dirs-from: FILE's lines as directories, each exactly as written (its bytes, as
+    os.fsdecode() reads a name), the empty ones skipped. FileNotFoundError, naming the
+    option, if FILE cannot be read."""
+    try:
+        with open(name, 'rb') as f:
+            data = f.read()
+    except OSError as e:
+        raise FileNotFoundError(f'--dirs-from: cannot read {name}: {e.strerror}')
+    return [os.fsdecode(line) for line in data.split(b'\n') if line]

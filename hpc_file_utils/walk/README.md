@@ -90,6 +90,7 @@ Every tool takes these. Sizes are binary whatever the suffix: `10MB` is 10 × 10
 | option | default | meaning |
 |---|---|---|
 | `-d`, `--dirs DIR [DIR ...]` | required | The directories to walk (`walksync`: exactly one, the source; `walkrm`: the targets) |
+| `--dirs-from FILE` | none | Take the directories from FILE, one per line, each line as written (no quoting, no escapes; empty lines are skipped). For more of them than a command line holds; with `--dirs` too, those come first |
 | `-p`, `--progress SECONDS` | 5 | Seconds between progress lines; 0 or less prints none |
 | `-v`, `--verbose` | off | Per-rank counts and the Manager's counters |
 | `--batch-files N` | 1000 | Names per batch |
@@ -394,6 +395,8 @@ the directories, deepest first, after it. **There is no undo.** Run it with `--d
   Only the target's own name is tested for being a link: a path that passes through a
   symlinked directory higher up is resolved, and it is the resolved path that must be below
   an allowed root (itself resolved) and that is walked.
+- Thousands of targets are fine: give them with `--dirs-from FILE`. A removed target's
+  parent stays, even when that leaves it empty.
 - Filters are refused: `walkrm` removes everything below its targets.
 
 During the walk:
