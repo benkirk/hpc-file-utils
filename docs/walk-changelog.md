@@ -843,3 +843,30 @@ Asked for by the first consumer outside this repository, which builds a catalog 
   README: every test is on the entry's own `lstat`, so a symlink to a file is `l`, never `f`,
   and links below a root are listed, never followed. A catalog of a tree that publishes its
   files as links had been built once with `--type f` and had missed them.
+
+### `walkrm --files-from`: removing listed entries
+
+For the same consumer's purge, which removed files one at a time from a serial list. The
+tree mode is unchanged, and so is everything it prints.
+
+- **A second mode.** `walkrm --allowed-root ROOT --files-from LIST` removes the entries the
+  list names: paths as `walkfind` lists them, NUL-terminated names with `--from0`, or
+  `walkfind --index` records. `--dirs` and `--files-from` exclude each other.
+- **Rechecked before each unlink.** The selecting filters, refused for trees, are here the
+  last check on a fresh `lstat`. An index record is removed only if its inode, size and mtime
+  are the ones recorded and its atime is no later. What is left is listed with its reason in
+  `walkrm-skipped-r{rank}.tsv`; `--index` records what went.
+- **No symlink is followed below an allowed root.** A worker opens each component below the
+  root in its parent with `O_NOFOLLOW` (`DirChain`), so the tree mode's "not guarded" case, a
+  directory higher up swapped for a link, does not exist here for the unlinks.
+- **`--rmdir-empty-parents`** removes the directories the unlinks emptied and climbs while
+  that empties the parent, never to an allowed root: a collective pass in `Tool.finish()`,
+  level by level, like the rmdir pass.
+- **The Manager is seeded.** Rank 0 reads the list in `check()`, so one bad line refuses the
+  run before any rank starts, and `Tool.seed()` puts its batches in the Manager's queue
+  before `run()`. The Manager's code is unchanged; its docstring gained the case, and the
+  termination argument holds, since a seeded batch is a queued batch. The batches stay off
+  the options, which are broadcast.
+- **Not done:** `--max-files` or `--max-bytes` (cap the list with `head`), and a guard that
+  refuses a whole tree holding anything newer than a cutoff (a `walkfind --index` of the same
+  roots just before the removal answers it).

@@ -8,7 +8,7 @@ Five MPI programs that walk directory trees in parallel, built on one load-balan
 | [`walktar`](#walktar) | Archives a tree into many tar files, written in parallel | writes tars in the working directory |
 | [`walksync`](#walksync) | Copies what is new or changed to a destination, with batched `rsync` | writes the destination; never deletes |
 | [`walkfind`](#walkfind) | Lists the entries that match, like `find` | nothing |
-| [`walkrm`](#walkrm) | Removes whole trees, with guard rails | **deletes** |
+| [`walkrm`](#walkrm) | Removes whole trees, or the entries a list names, with guard rails | **deletes** |
 
 They exist because a serial `find`, `du`, `tar`, `rsync` or `rm` on a tree of hundreds of
 millions of files takes days, and the time goes to metadata round trips that run perfectly well
@@ -112,12 +112,14 @@ The report options belong to `walkstat`, and to `walksync` when it is asked for 
 
 A tool accepts only the options it uses: `walkfind` and `walkrm` refuse the report options,
 and only `walkstat` and `walktar` take `--fail-on-errors`. `walkfind` keeps `--summary-prefix`,
-which names its index.
+which names its index, and so does `walkrm --files-from`.
 
 ## Filters
 
 `walkstat`, `walktar`, `walksync` and `walkfind` take the same find-like filters. `walkrm`
-removes whole trees and refuses them. There are two kinds, and they behave differently:
+removes whole trees and refuses them; with `--files-from` it takes the selecting ones, as the
+last check before each unlink ([Removing listed entries](#removing-listed-entries)). There
+are two kinds, and they behave differently:
 
 - **Pruning: `--exclude GLOB`** (repeatable) is tested on an entry's *name*, before any `stat`
   (fnmatch, case-sensitive; `*` matches a leading dot, as in `find`). A match is never stat'ed
@@ -397,7 +399,8 @@ the directories, deepest first, after it. **There is no undo.** Run it with `--d
   an allowed root (itself resolved) and that is walked.
 - Thousands of targets are fine: give them with `--dirs-from FILE`. A removed target's
   parent stays, even when that leaves it empty.
-- Filters are refused: `walkrm` removes everything below its targets.
+- Filters are refused: `walkrm` removes everything below its targets. So are the options
+  that go with `--files-from`.
 
 During the walk:
 
@@ -425,6 +428,100 @@ open of a directory below it. Only the last component is opened with `O_NOFOLLOW
 
 Unlinks in one huge directory are limited by that directory, about 6,000 per second on Derecho
 scratch whatever the tool ([docs/GLADE_PERFORMANCE.md](../../docs/GLADE_PERFORMANCE.md)).
+
+### Removing listed entries
+
+```bash
+mpiexec -n 32 walkrm --allowed-root ROOT --files-from LIST [--from0] [filters] [--index[=gz]] \
+                     [--rmdir-empty-parents] [--dry-run]
+```
+
+In place of `--dirs`: removes the entries LIST names and nothing else. It walks nothing. Rank
+0 reads the list and cuts it into batches of `--batch-files` names, which the Manager hands to
+the ranks. It is made for a purge: list with `walkfind`, look at the list, cap it with `head`,
+then remove what is still as listed.
+
+| option | default | meaning |
+|---|---|---|
+| `--files-from LIST` | none | The entries to remove, as paths or as index records (below). Plain or gzip |
+| `--from0` | off | LIST holds NUL-terminated raw paths (`walkfind --print0`) |
+| filters | none | The selecting [filters](#filters): an entry is removed only if it still passes, on an `lstat` taken just before its unlink. `--exclude` is refused |
+| `--index[=gz]` | off | Each rank records what it removed, from that `lstat`. See [Indexes](#indexes) |
+| `--rmdir-empty-parents` | off | Then remove the directories this emptied, and their parents while that empties them. Never an allowed root |
+| `-n`, `--dry-run` | off | Remove nothing: every check is made, `walkrm-dryrun-r{rank}.txt` lists what would go, and the index and the skipped lists are the ones the real run would write |
+
+**The list**, three forms, told apart line by line:
+
+- **A path per line**, absolute, as `walkfind` lists them, with the index's escapes (`\\`,
+  `\n`, `\t`, `\r`, `\xNN`). `walkfind`'s lists escape control characters but not a
+  backslash: for names that may hold one, use `--print0` there and `--from0` here, or the index.
+- **hfu-index v1 records**, as `walkfind --index` writes them: the `E` lines are the entries,
+  `P` and `#` lines are skipped, and a header's `columns=` is honored. Records without their
+  header (after `sort | head`) are read by position. **An index record is removed only if it
+  is still that file**: the same inode, size and mtime, and an atime no later than recorded.
+  So nothing read or rewritten since the listing goes, without a cutoff to carry over.
+- **`--from0`**: raw names, nothing escaped, no records.
+
+A name listed twice counts once. **One line that is not an absolute, normal path below an
+allowed root refuses the whole run**, on rank 0, before anything is touched: no `.`, `..`,
+`//` or trailing `/`. A path may name its root as it was given or as it resolves, so a list
+made through a symlinked path to the tree works.
+
+**Each entry, in its directory:**
+
+- **No symlink is followed below an allowed root.** A worker reaches a directory from the
+  root one component at a time, each opened in its parent with `O_NOFOLLOW`; no path below
+  the root is looked up. A directory behind a link is an error, and its names are `refused`.
+  The directory must be on its root's filesystem.
+- **A directory is never unlinked**, and a listed symlink is removed, never followed.
+- **What is left is listed with the reason** in `walkrm-skipped-r{rank}.tsv`, as
+  `reason<TAB>path` (the path escaped as in the index):
+
+  | reason | |
+  |---|---|
+  | `vanished` | It, or its directory, is gone |
+  | `not-selected` | It fails a filter now |
+  | `changed` | Index input: its inode, size or mtime is not the one recorded |
+  | `read-since` | Index input: its atime is later than recorded |
+  | `directory` | It is a directory |
+  | `refused` | Its directory could not be reached without following a link, or is on another filesystem: an error |
+  | `error` | The `lstat` or the unlink failed: an error |
+
+- **A run first removes `walkrm-skipped-r*.tsv` from the working directory.** Paths in the
+  lists, the index and the messages are below the resolved root.
+- **A date holds a cutoff still** between the listing and the removal:
+  `--atime-older 2024-12-01` means the same in both; `--atime-older 2y` moves with the clock.
+
+**Summary:**
+
+```
+--> Removed N of L listed entries, S (B bytes); skipped K (vanished 3, not-selected 2); walk W s
+--> Removed D directories that this emptied; R s
+--> What was skipped, and why, is in walkrm-skipped-r*.tsv
+```
+
+A dry run's first line is `--> Dry run: would remove N of L listed entries, ...; would skip K
+(...)`. Skips are not errors: the exit status is 1 only for `refused` and `error`.
+
+**`--rmdir-empty-parents`** runs after every unlink is done: level by level, deepest first,
+each rank tries the directories it removed a name from; one that goes makes its parent the
+next to try. A directory that still holds anything stays, with everything above it, and an
+allowed root always stays. To keep a level of the tree, give its directories as the allowed
+roots.
+
+**Not guarded:** the moment between an entry's `lstat` and its unlink, in which it can still
+be read; and, for `--rmdir-empty-parents`, a directory higher up swapped for a symlink before
+an empty directory below it is removed.
+
+The purge, whole:
+
+```bash
+cutoff=2024-12-01
+mpiexec -n 32 walkfind --dirs ROOT --type f --atime-older $cutoff --mtime-older $cutoff --index=gz
+zcat index-r*.tsv.gz | grep '^E' | sort -t$'\t' -k10,10n | head -n 50000 > purge.tsv   # oldest atime first
+mpiexec -n 32 walkrm --allowed-root ROOT --files-from purge.tsv --atime-older $cutoff --mtime-older $cutoff \
+                     --index=gz --summary-prefix removed --dry-run                       # then without --dry-run
+```
 
 ## Exit status
 
@@ -489,8 +586,10 @@ lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there 
 `--output`) and `index` (the index files written). `walkrm` adds `dry_run`, `allowed_roots`,
 `removed` (`files` and `directories`: what a dry run would remove), `chmod`, `vanished`,
 `cross_device`, `kept` (the `--keep-root` targets), `rmdir_seconds` and `lists` (the dry
-run's). The other three tools write the common fields only, for now. File names are
-absolute paths.
+run's). With `--files-from` it also has `files_from`, `listed`, `duplicates`, `skipped` (a
+count for each reason that occurred), `skipped_lists` and `index`, and `removed` holds
+`files`, `bytes` and `directories` (the emptied ones). The other three tools write the common
+fields only, for now. File names are absolute paths.
 
 How to read it:
 
@@ -504,8 +603,9 @@ How to read it:
 
 ## Indexes
 
-`--index` makes `walkstat`, `walktar`, `walksync` and `walkfind` also write one line of metadata
-per entry, tab-separated, every rank in parallel. It is off by default.
+`--index` makes `walkstat`, `walktar`, `walksync`, `walkfind` and `walkrm --files-from` also
+write one line of metadata per entry, tab-separated, every rank in parallel. It is off by
+default.
 
 | tool | file | holds |
 |---|---|---|
@@ -513,6 +613,7 @@ per entry, tab-separated, every rank in parallel. It is off by default.
 | `walktar` | `<tar>.idx` beside each tar | every member with its offsets, so one member can be found or extracted without reading the tar |
 | `walksync` | `index-r{rank}.tsv` | every entry the rank's `rsync`s copied; the header adds `dest=`, and `dry-run=yes` for a dry run |
 | `walkfind` | `index-r{rank}.tsv` | every entry the rank listed |
+| `walkrm --files-from` | `index-r{rank}.tsv` | every entry the rank removed, as its `lstat` just before the unlink said; `root=` is each allowed root, and `dry-run=yes` marks what a dry run would remove. Its `P` records are read after the unlink |
 
 - With `--summary-prefix` the per-rank name is `index-PREFIX-r{rank}.tsv`.
 - **`--index=gz`** writes the same records through gzip, with `.gz` on each name: one stream
@@ -588,8 +689,8 @@ For an importer:
 - **The column set is fixed at v1**: the 13 columns above, or 15 with `walktar`'s two offsets.
   A different set would be a new version, so refuse a header that is not v1. Having done
   that, a parser that handles lines without their header may go by position.
-- **Not every index is a usage listing.** `walksync`'s and `walkfind`'s hold part of a tree;
-  `tool=` tells them apart.
+- **Not every index is a usage listing.** `walksync`'s and `walkfind`'s hold part of a tree,
+  and `walkrm`'s holds what is no longer there; `tool=` tells them apart.
 - **`P` records stay out of the totals.** A `-` field is unknown.
 
 ## CPU binding
@@ -650,7 +751,7 @@ Python stack to that rank's stderr, and the rank goes on.
 | `tar/` | `walktar`: `TarWorker`, a `StatWorker` whose stat batches fill tar batches; `report.py` |
 | `sync/` | `walksync`: `SyncWorker`, `CompareBatch`, `CopyBatch`, `compare.py` (the copy decision), `rsync.py`, `inflight.py` (bytes of the running copy), `report.py` |
 | `find/` | `walkfind`: `FindWorker`, `FindBatch`, `report.py` |
-| `rm/` | `walkrm`: the guard rails and the rmdir pass in `tool.py`, `RmWorker`, `RmBatch`, `report.py` |
+| `rm/` | `walkrm`: the guard rails and the rmdir pass in `tool.py`, `RmWorker`, `RmBatch`, `report.py`; for `--files-from`, `listing.py` (the list, read on rank 0, as `ListBatch`es) and `DirChain` |
 
 mpi4py is imported when called, not when a module is imported, so everything but the MPI
 calls unit-tests without it. MPI is used in `cli.py`, `common/manager.py`, `common/worker.py`,
@@ -662,6 +763,8 @@ A tool is one `<tool>/tool.py` (a `Tool` subclass) and one `<tool>/worker.py` (a
 subclass with `process_directory()` and `process_batch()`), added to `TOOLS` in `tools.py` and
 to `[project.scripts]` in `pyproject.toml`, plus a wrapper in `cli.py`. A tool that needs a
 collective phase after the walk does it in `Tool.finish()`, as `walkrm`'s rmdir pass does.
+A tool whose work no walk finds puts it in the Manager's queue in `Tool.seed()`, as
+`walkrm --files-from` does with its list.
 
 `common/` imports no tool. A tool says what it is through its `Tool` attributes (`reports`,
 `indexes`, `selects`, `batches_bytes`, `errors_exit`, `verb`), and `parse_options()` gives it
