@@ -14,7 +14,9 @@ The list names entries to remove, one by one. Three forms, told apart line by li
 
 Everything here is lexical: a path must be absolute and already normal (no '.', '..', '//'
 or trailing '/'), and below an --allowed-root, as that root was given or as it resolves.
-One line that is not refuses the whole run. The filesystem checks (no symlink below the
+One line that is not refuses the whole run, and so does a NUL in a path or a line that
+ends with a carriage return. An entry named twice counts once, with the stricter of what
+its lines say (_stricter()). The filesystem checks (no symlink below the
 root, one filesystem, still the file that was listed) are the workers', per directory and
 per name (rm/worker.py).
 
@@ -55,6 +57,23 @@ class ListBatch(NamedTuple):
 
 class ListError(ValueError):
     """A line that refuses the run; str() names the file and the line."""
+
+
+# Two records of one entry that disagree: no file is both, so it is left ('changed').
+CONFLICT = Expect(-1, -1, -1, -1)
+
+
+def _stricter(a, b):
+    """What an entry named twice must satisfy: a record over a plain path (which asks
+    nothing), the earlier atime of two records of the same file, CONFLICT of two that are
+    not."""
+    if a is None or a == b:
+        return b
+    if b is None:
+        return a
+    if a[:3] == b[:3]:
+        return a._replace(atime=min(a.atime, b.atime))
+    return CONFLICT
 
 
 V1_COLUMNS = ('rec',) + STAT_COLUMNS + ('path',)
@@ -102,6 +121,9 @@ def entries(name, from0=False):
                 raise ListError(f'{where}: not UTF-8 (a list of raw names is NUL-terminated: --from0)')
             if not line:
                 continue
+            if line.endswith('\r'):
+                raise ListError(f'{where}: the line ends with a carriage return (CRLF line ends?); '
+                                'a name that ends with one is written \\r')
             if line.startswith('/'):
                 yield decode_path(line), None, where
             elif line.startswith('#'):
@@ -132,23 +154,29 @@ def entries(name, from0=False):
 
 def split_below(path, roots, where):
     """(resolved root, directory below it, name) of a listed path. roots: (given, resolved)
-    pairs, the given one normalized. ListError unless path is absolute, normal, and
-    strictly below a root as given or as resolved."""
-    if not path.startswith('/') or path != os.path.normpath(path) or path.startswith('//'):
-        raise ListError(f'{where}: not an absolute, normal path (no ".", "..", "//" or trailing "/"): {path!r}')
+    pairs, the deepest resolved root first; 'given' is another name of the same directory
+    (it resolves to 'resolved': RmTool.check() saw to that), or None. ListError unless
+    path is absolute, normal, and strictly below a root as given or as resolved. The root
+    returned is the nearest one above the resolved path, whichever name the line used."""
+    if not path.startswith('/') or path != os.path.normpath(path) or path.startswith('//') or '\0' in path:
+        raise ListError(f'{where}: not an absolute, normal path (no ".", "..", "//", trailing "/" or NUL): {path!r}')
     for given, real in roots:
         for prefix in (real, given):
-            if path.startswith(prefix.rstrip('/') + '/'):
-                rest = path[len(prefix.rstrip('/')) + 1:]
-                dirname, name = os.path.split(os.path.join(real, rest))
-                return real, dirname, name
+            if prefix is not None and path.startswith(prefix + '/'):
+                full = real + path[len(prefix):]
+                for _, nearest in roots:
+                    if full.startswith(nearest + '/'):
+                        dirname, name = os.path.split(full)
+                        return nearest, dirname, name
     raise ListError(f'{where}: not below an --allowed-root: {path!r}')
 
 
 def read_list(name, roots, batch_files, from0=False):
-    """(batches, counts) for the list in file 'name'. batches: ListBatch, sorted by
-    directory. counts: 'listed' (distinct entries), 'duplicates' (lines naming an entry
-    again; the first one counts) and 'directories'. ListError refuses the run."""
+    """(batches, counts) for the list in file 'name'. roots: (given or None, resolved)
+    pairs. batches: ListBatch, sorted by directory. counts: 'listed' (distinct entries),
+    'duplicates' (lines naming an entry again: it must satisfy them all, _stricter()) and
+    'directories'. ListError refuses the run."""
+    roots = sorted(roots, key=lambda r: -len(r[1]))      # the deepest first: split_below()
     groups = {}          # (root, dirname) -> {name: Expect or None}
     duplicates = 0
     for path, expect, where in entries(name, from0):
@@ -156,6 +184,7 @@ def read_list(name, roots, batch_files, from0=False):
         names = groups.setdefault((root, dirname), {})
         if base in names:
             duplicates += 1
+            names[base] = _stricter(names[base], expect)
         else:
             names[base] = expect
     batches, current, room = [], [], batch_files

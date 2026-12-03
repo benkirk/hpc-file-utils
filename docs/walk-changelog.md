@@ -861,7 +861,12 @@ tree mode is unchanged, and so is everything it prints.
   directory higher up swapped for a link, does not exist here for the unlinks.
 - **`--rmdir-empty-parents`** removes the directories the unlinks emptied and climbs while
   that empties the parent, never to an allowed root: a collective pass in `Tool.finish()`,
-  level by level, like the rmdir pass.
+  level by level, like the rmdir pass. Two ranks can have removed names from one directory,
+  so rank 0 gathers each level and shares it out, each directory to one rank: tried once,
+  counted once. On macOS two concurrent `rmdir`s of one directory both reported success.
+- **Records are not written over.** `--index` refuses the run where a file of one of its
+  names is: it may be an earlier removal's record, or the `walkfind` index the run was given
+  as its list. Only the skipped lists of an earlier run are replaced.
 - **The Manager is seeded.** Rank 0 reads the list in `check()`, so one bad line refuses the
   run before any rank starts, and `Tool.seed()` puts its batches in the Manager's queue
   before `run()`. The Manager's code is unchanged; its docstring gained the case, and the

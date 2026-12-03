@@ -1,9 +1,9 @@
 """walkrm: remove directory trees, or the entries a list names, in parallel, with guard
 rails (common/tool.py)."""
 
-import glob
 import logging
 import os
+import re
 
 from hpc_file_utils.walk.common.index import add_index_argument
 from hpc_file_utils.walk.common.tool import Tool
@@ -14,7 +14,7 @@ DRYRUN_FILE = 'walkrm-dryrun-r{:03d}.txt'        # each worker's --dry-run list,
 DRYRUN_FILES = DRYRUN_FILE.replace('{:03d}', '*')
 SKIPPED_FILE = 'walkrm-skipped-r{:03d}.tsv'      # --files-from: each worker's 'reason<TAB>path' of what it left
 SKIPPED_FILES = SKIPPED_FILE.replace('{:03d}', '*')
-SKIPPED_GLOB = 'walkrm-skipped-r[0-9][0-9][0-9]*.tsv'
+SKIPPED_RE = re.compile(r'walkrm-skipped-r\d{3,}\.tsv')      # exactly those: a copy kept under another name stays
 
 
 def strictly_under(path, root):
@@ -75,7 +75,10 @@ class RmTool(Tool):
             if not os.path.isdir(real):
                 raise FileNotFoundError(f'--allowed-root: no such directory: {r}')
             roots.append(real)
-            given_roots.append(os.path.normpath(os.path.abspath(r)))
+            # the root's name as given, for a list made through it: only if that name, once
+            # normal, is still the same directory ('link/..' is not what normpath() makes of it)
+            given = os.path.normpath(os.path.abspath(r))
+            given_roots.append(given if given != real and os.path.realpath(given) == real else None)
         args.allowed_roots = roots
         args.root_devs = {root: os.lstat(root).st_dev for root in roots}
         args.listed = None
@@ -117,10 +120,13 @@ class RmTool(Tool):
     def check_list(self, parser, args, roots):
         """--files-from: what does not go with it, then the list itself, read whole here
         (rm/listing.py): one line that is not an absolute, normal path below an allowed
-        root, or an index record of one, refuses the run. roots: (given, resolved) pairs.
-        The batches stay on rank 0 (seed()); the options carry the counts. A run's skipped
-        lists replace an earlier run's: this removes walkrm-skipped-r*.tsv from the
-        working directory, so a rank that skips nothing leaves no stale list."""
+        root, or an index record of one, refuses the run. roots: (given or None, resolved)
+        pairs. The batches stay on rank 0 (seed()); the options carry the counts. A run's
+        skipped lists replace an earlier run's: this removes walkrm-skipped-r{rank}.tsv
+        from the working directory, so a rank that skips nothing leaves no stale list. An
+        index is a record, of a removal or of the listing this very run was given: --index
+        writes over none, and refuses the run where one of its names is taken."""
+        from hpc_file_utils.walk.common.index import rank_index_name
         from hpc_file_utils.walk.rm.listing import ListError, read_list
         if args.dirs:
             parser.error('--files-from removes the entries a list names, --dirs whole trees: give one of them')
@@ -131,15 +137,23 @@ class RmTool(Tool):
         args.files_from = os.path.abspath(args.files_from)
         if not os.path.isfile(args.files_from):
             raise FileNotFoundError(f'--files-from: no such file: {args.files_from}')
-        try:     # the deepest root first: a path below two of them belongs to the nearer one
-            self.seeds, args.listed = read_list(args.files_from, sorted(roots, key=lambda r: -len(r[1])),
-                                                args.batch_files, args.from0)
+        here = sorted(os.listdir('.'))
+        if args.index:
+            stem, rank, tail = rank_index_name(args.summary_prefix, 0).rpartition('r000')
+            ours = re.compile(re.escape(stem) + r'r\d{3,}' + re.escape(tail) + r'(\.gz)?')
+            taken = [name for name in here if ours.fullmatch(name)]
+            if taken:
+                parser.error(f"--index would write over index files that are here ({taken[0]}{', ...' if len(taken) > 1 else ''}): "
+                             'give --summary-prefix a name of its own, or move them')
+        try:
+            self.seeds, args.listed = read_list(args.files_from, roots, args.batch_files, args.from0)
         except ListError as e:
             parser.error(f'--files-from {e}')
         args.dirs_given = []
         args.target_devs = {}
-        for stale in glob.glob(SKIPPED_GLOB):
-            os.unlink(stale)
+        for stale in here:
+            if SKIPPED_RE.fullmatch(stale):
+                os.unlink(stale)
 
     def seed(self, manager):
         """Rank 0: the list's batches, into the Manager's queue before the walk."""
@@ -192,11 +206,13 @@ class RmTool(Tool):
 
     def finish_list(self, walker):
         """--files-from with --rmdir-empty-parents, on every rank once every unlink is done:
-        level by level, deepest first, each rank tries the directories it emptied at that
-        depth, then a barrier. One that goes makes its parent this rank's to try at the
-        next level up, unless the parent is an allowed root; one that still holds
-        something stays, and so does everything above it. Two ranks may hold the same
-        directory (its names were in two batches): one rmdir wins."""
+        level by level, deepest first. Two ranks may have removed names from one directory
+        (they were in two batches), so at each level rank 0 gathers the directories every
+        rank has to try, and shares them out again, each to one rank: a directory is tried
+        once, and counted once (not every filesystem lets only one of two rmdirs succeed).
+        One that goes makes its parent a directory to try at the next level up, unless
+        the parent is an allowed root; one that still holds something stays, and so does
+        everything above it. The gather is also the barrier between levels."""
         from hpc_file_utils.walk.rm.worker import rmdir_emptied
         MPI, comm, o = walker.MPI, walker.comm, walker.options
         t0 = MPI.Wtime()
@@ -206,9 +222,15 @@ class RmTool(Tool):
             hi = comm.allreduce(max(emptied, default=-1), op=MPI.MAX)
             lo = min(root.count('/') for root in roots) + 1
             for depth in range(hi, lo - 1, -1):
-                for parent in rmdir_emptied(walker, emptied.pop(depth, ()), roots):
+                everyone = comm.gather(emptied.pop(depth, set()), root=0)
+                shares = None
+                if walker.rank == 0:     # sorted, in runs: neighbors share a parent, which rmdir_emptied() opens once
+                    dirs = sorted(set().union(*everyone))
+                    workers = max(walker.nranks - 1, 1)
+                    shares = [[]] + [dirs[len(dirs) * i // workers:len(dirs) * (i + 1) // workers] for i in range(workers)]
+                    shares = shares[:walker.nranks]
+                for parent in rmdir_emptied(walker, comm.scatter(shares, root=0), roots):
                     emptied.setdefault(depth - 1, set()).add(parent)
-                comm.Barrier()
         if walker.rank == 0:
             walker.rmdir_seconds = MPI.Wtime() - t0
 

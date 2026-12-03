@@ -446,7 +446,7 @@ then remove what is still as listed.
 | `--files-from LIST` | none | The entries to remove, as paths or as index records (below). Plain or gzip |
 | `--from0` | off | LIST holds NUL-terminated raw paths (`walkfind --print0`) |
 | filters | none | The selecting [filters](#filters): an entry is removed only if it still passes, on an `lstat` taken just before its unlink. `--exclude` is refused |
-| `--index[=gz]` | off | Each rank records what it removed, from that `lstat`. See [Indexes](#indexes) |
+| `--index[=gz]` | off | Each rank records what it removed, from that `lstat`. See [Indexes](#indexes). It writes over no index: where a file of one of its names is, the run is refused (`--summary-prefix` names it) |
 | `--rmdir-empty-parents` | off | Then remove the directories this emptied, and their parents while that empties them. Never an allowed root |
 | `-n`, `--dry-run` | off | Remove nothing: every check is made, `walkrm-dryrun-r{rank}.txt` lists what would go, and the index and the skipped lists are the ones the real run would write |
 
@@ -462,10 +462,13 @@ then remove what is still as listed.
   So nothing read or rewritten since the listing goes, without a cutoff to carry over.
 - **`--from0`**: raw names, nothing escaped, no records.
 
-A name listed twice counts once. **One line that is not an absolute, normal path below an
-allowed root refuses the whole run**, on rank 0, before anything is touched: no `.`, `..`,
-`//` or trailing `/`. A path may name its root as it was given or as it resolves, so a list
-made through a symlinked path to the tree works.
+An entry named twice counts once and must satisfy every line that names it: a record's
+recheck holds whether a plain line for the same path comes before or after it, and two
+records that disagree leave the entry (`changed`). **One line that is not an absolute,
+normal path below an allowed root refuses the whole run**, on rank 0, before anything is
+touched: no `.`, `..`, `//` or trailing `/`, no NUL, and no carriage return at the end of a
+line. A path may name its root as it was given or as it resolves, so a list made through a
+symlinked path to the tree works.
 
 **Each entry, in its directory:**
 
@@ -484,11 +487,12 @@ made through a symlinked path to the tree works.
   | `changed` | Index input: its inode, size or mtime is not the one recorded |
   | `read-since` | Index input: its atime is later than recorded |
   | `directory` | It is a directory |
-  | `refused` | Its directory could not be reached without following a link, or is on another filesystem: an error |
+  | `refused` | Its directory could not be reached without following a link, or is on another filesystem, or the allowed root is not there on that node: an error |
   | `error` | The `lstat` or the unlink failed: an error |
 
-- **A run first removes `walkrm-skipped-r*.tsv` from the working directory.** Paths in the
-  lists, the index and the messages are below the resolved root.
+- **A run first removes the `walkrm-skipped-r{rank}.tsv` of an earlier one from the working
+  directory**, and nothing else. Paths in the lists, the index and the messages are below
+  the resolved root.
 - **A date holds a cutoff still** between the listing and the removal:
   `--atime-older 2024-12-01` means the same in both; `--atime-older 2y` moves with the clock.
 
@@ -504,14 +508,17 @@ A dry run's first line is `--> Dry run: would remove N of L listed entries, ...;
 (...)`. Skips are not errors: the exit status is 1 only for `refused` and `error`.
 
 **`--rmdir-empty-parents`** runs after every unlink is done: level by level, deepest first,
-each rank tries the directories it removed a name from; one that goes makes its parent the
-next to try. A directory that still holds anything stays, with everything above it, and an
+the directories a name was removed from are tried, each once (rank 0 shares a level out
+among the ranks); one that goes makes its parent one to try at the next level. A directory
+that still holds anything stays, with everything above it, and an
 allowed root always stays. To keep a level of the tree, give its directories as the allowed
 roots.
 
 **Not guarded:** the moment between an entry's `lstat` and its unlink, in which it can still
-be read; and, for `--rmdir-empty-parents`, a directory higher up swapped for a symlink before
-an empty directory below it is removed.
+be read; a directory renamed elsewhere while a rank holds it open, whose listed names are
+still rechecked and removed there until the rank's batch ends; and, for
+`--rmdir-empty-parents`, a directory higher up swapped for a symlink before an empty
+directory below it is removed.
 
 The purge, whole:
 
@@ -520,7 +527,7 @@ cutoff=2024-12-01
 mpiexec -n 32 walkfind --dirs ROOT --type f --atime-older $cutoff --mtime-older $cutoff --index=gz
 zcat index-r*.tsv.gz | grep '^E' | sort -t$'\t' -k10,10n | head -n 50000 > purge.tsv   # oldest atime first
 mpiexec -n 32 walkrm --allowed-root ROOT --files-from purge.tsv --atime-older $cutoff --mtime-older $cutoff \
-                     --index=gz --summary-prefix removed --dry-run                       # then without --dry-run
+                     --index=gz --summary-prefix would-remove --dry-run   # then: --summary-prefix removed, no --dry-run
 ```
 
 ## Exit status
@@ -587,8 +594,9 @@ lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there 
 `removed` (`files` and `directories`: what a dry run would remove), `chmod`, `vanished`,
 `cross_device`, `kept` (the `--keep-root` targets), `rmdir_seconds` and `lists` (the dry
 run's). With `--files-from` it also has `files_from`, `listed`, `duplicates`, `skipped` (a
-count for each reason that occurred), `skipped_lists` and `index`, and `removed` holds
-`files`, `bytes` and `directories` (the emptied ones). The other three tools write the common
+count for each reason that occurred), `skipped_lists` and `index`; `removed` holds
+`files`, `bytes` and `directories` (the emptied ones), and `vanished` is the listed entries
+that were gone. The other three tools write the common
 fields only, for now. File names are absolute paths, and only of files this run wrote: a
 rank with nothing to write opens no file, so an earlier run's can still be lying in the
 directory under the same name.

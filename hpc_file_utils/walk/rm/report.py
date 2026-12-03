@@ -60,10 +60,12 @@ def list_lines(stats, options, walk_seconds, rmdir_seconds):
 
 def list_summary(stats, options, skipped_lists, indexes):
     """--files-from's fields of --summary-json, over rm_summary()'s: 'removed' gains the
-    bytes, and its 'directories' are the emptied ones removed."""
+    bytes, its 'directories' are the emptied ones removed, and 'vanished' is the listed
+    entries that were gone (the same number as in 'skipped')."""
     k = list_counts(stats, options)
     return {
         'files_from': options.files_from,
+        'vanished': k['skipped'].get('vanished', 0),
         'listed': k['listed'],
         'duplicates': k['duplicates'],
         'removed': {'files': k['removed'], 'bytes': k['bytes'], 'directories': k['directories']},

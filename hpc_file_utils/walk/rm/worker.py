@@ -72,8 +72,9 @@ class DirChain:
     root, then each component below it, opened by name in its parent with O_NOFOLLOW. No
     path below the root is ever looked up, so no symlink below it can be followed, now or
     after someone swaps one in. Kept open from one directory to the next: sorted neighbors
-    share most of the way. close() between batches bounds how long a directory moved
-    elsewhere meanwhile could still be acted on."""
+    share most of the way. An open directory is that directory wherever it is renamed to:
+    close() between batches bounds how long one moved elsewhere meanwhile is still acted
+    on (its listed names, still rechecked one by one)."""
 
     def __init__(self):
         self.stack = []      # [(path, fd)], the root first
@@ -235,10 +236,17 @@ class RmWorker(BaseWorker):
     def open_listed(self, group):
         """The fd of a ListGroup's directory, reached from its allowed root without
         following a link and on the root's filesystem; None after skipping its names:
-        'vanished' if it is gone, else 'refused', with one error for the directory."""
+        'vanished' if it is gone, else 'refused', with one error for the directory. An
+        allowed root that is not there (rank 0 saw it: a filesystem this node lacks?) is
+        refused too: nothing below it vanished that we know of."""
         dirname = group.dirname
         try:
-            fd = self.chain.open(group.root, dirname)
+            try:
+                fd = self.chain.open(group.root, dirname)
+            except FileNotFoundError as error:
+                if not self.chain.stack:      # the root itself
+                    raise OSError(error.errno, f'the allowed root {group.root} is not here') from None
+                raise
             if os.fstat(fd).st_dev != self.options.root_devs[group.root]:
                 raise OSError(errno.EXDEV, 'on another filesystem than its allowed root')
         except FileNotFoundError:

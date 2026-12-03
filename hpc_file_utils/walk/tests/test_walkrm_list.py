@@ -13,7 +13,7 @@ import pytest
 
 from hpc_file_utils.walk.common.index import closure_errors, encode_path, read_index
 from hpc_file_utils.walk.common.options import parse_options
-from hpc_file_utils.walk.rm.listing import Expect, ListError, entries, read_list, split_below
+from hpc_file_utils.walk.rm.listing import CONFLICT, Expect, ListError, entries, read_list, split_below
 from hpc_file_utils.walk.rm.worker import DirChain
 
 LIST_RE = re.compile(r"^--> Removed ([\d,]+) of ([\d,]+) listed entries, .* \(([\d,]+) bytes\); skipped ([\d,]+)", re.M)
@@ -68,6 +68,7 @@ def test_from0_takes_raw_names(tmp_path):
     (_record("/r/f").replace("\t7\t", "\tseven\t"), "not an index record"),
     ("# hfu-index v2\tcolumns=rec,path\n", "not an hfu-index v1 header"),
     ("# hfu-index v1\tcolumns=rec,path\nE\t/r/f\n", "an index without the columns"),
+    ("/r/a\r\n/r/b\r\n", "the line ends with a carriage return"),
 ])
 def test_a_line_that_is_neither_refuses_the_list(tmp_path, text, message):
     listed = tmp_path / "l.txt"
@@ -89,7 +90,7 @@ def test_a_path_is_placed_below_its_resolved_root(path, want):
 
 
 @pytest.mark.parametrize("path", ["/real/root", "/real/rooted/f", "/elsewhere/f", "/real/root/a/../../x", "/real/root/a/",
-                                  "/real/root//f", "//real/root/f", "/real/root/./f", "relative"])
+                                  "/real/root//f", "//real/root/f", "/real/root/./f", "relative", "/real/root/a\0b"])
 def test_a_path_that_is_not_normal_or_not_below_a_root_is_refused(path):
     with pytest.raises(ListError, match="here: not "):
         split_below(path, ROOTS, "here")
@@ -115,6 +116,33 @@ def test_the_nearer_of_two_roots_owns_a_path(tmp_path):
     roots = sorted([("/a", "/a"), ("/a/b", "/a/b")], key=lambda r: -len(r[1]))
     batches, _ = read_list(str(listed), roots, 10)
     assert [(g.root, g.dirname) for b in batches for g in b.groups] == [("/a", "/a/x"), ("/a/b", "/a/b/c")]
+
+
+def test_a_path_through_an_outer_roots_other_name_lands_below_the_nearer_root(tmp_path):
+    """Two lines for one file, one through the outer root's symlinked name and one by the
+    inner root's own: one entry, below the inner root."""
+    listed = tmp_path / "l.txt"
+    listed.write_text("/link/x/sub/f\n/data/x/sub/f\n")
+    batches, counts = read_list(str(listed), [("/link", "/data"), (None, "/data/x")], 10)
+    assert counts == {"listed": 1, "duplicates": 1, "directories": 1}
+    assert [(g.root, g.dirname, g.names) for b in batches for g in b.groups] == [("/data/x", "/data/x/sub", ["f"])]
+
+
+def test_an_entry_named_twice_must_satisfy_every_line(tmp_path):
+    """A plain path asks nothing, a record asks for that file: whichever comes first, the
+    record's recheck stays. Two records of the same file keep the earlier atime; two that
+    disagree can never both hold, and the entry is left."""
+    listed = tmp_path / "l.txt"
+    listed.write_text("/r/d/plain-first\n" + _record("/r/d/plain-first", ino=5)
+                      + _record("/r/d/record-first", ino=6) + "/r/d/record-first\n"
+                      + _record("/r/d/same", atime=1700000000) + _record("/r/d/same", atime=1600000000)
+                      + _record("/r/d/differ", ino=1) + _record("/r/d/differ", ino=2))
+    batches, counts = read_list(str(listed), [(None, "/r")], 10)
+    (group,) = [g for b in batches for g in b.groups]
+    got = dict(zip(group.names, group.expects))
+    assert counts["listed"] == 4 and counts["duplicates"] == 4
+    assert got["plain-first"].ino == 5 and got["record-first"].ino == 6
+    assert got["same"].atime == 1600000000 and got["differ"] == CONFLICT
 
 
 def test_the_chain_opens_each_component_and_follows_no_link(tmp_path):
@@ -168,12 +196,54 @@ def test_what_goes_only_with_a_list_is_refused_for_trees(tmp_path, capsys, args,
     assert e.value.code == 2 and message in capsys.readouterr().err
 
 
+def test_a_root_given_through_a_link_and_dotdot_is_not_another_name_for_it(tmp_path, capsys):
+    """--allowed-root a/link/.. is wherever the link leads, less one level: not 'a', which
+    is what dropping 'link/..' from the text would give. A list line below 'a' is refused."""
+    (tmp_path / "data" / "tgt").mkdir(parents=True)
+    (tmp_path / "data" / "foo").mkdir()
+    (tmp_path / "a" / "foo").mkdir(parents=True)
+    os.symlink(tmp_path / "data" / "tgt", tmp_path / "a" / "link")
+    (tmp_path / "l.txt").write_text(f"{tmp_path}/a/foo/f\n")
+    with pytest.raises(SystemExit) as e:
+        parse_options("walkrm", ["--allowed-root", f"{tmp_path}/a/link/..", "--files-from", str(tmp_path / "l.txt")])
+    assert e.value.code == 2 and "not below an --allowed-root" in capsys.readouterr().err
+    (tmp_path / "l.txt").write_text(f"{tmp_path}/data/foo/f\n")
+    a = parse_options("walkrm", ["--allowed-root", f"{tmp_path}/a/link/..", "--files-from", str(tmp_path / "l.txt")])
+    assert a.allowed_roots == [os.path.realpath(tmp_path / "data")] and a.listed["listed"] == 1
+
+
+def test_an_index_is_never_written_over(tmp_path, capsys):
+    """--index refuses the run where a file of one of its names is: an earlier removal's
+    record, or the walkfind index this run was given as its list."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "l.txt").write_text(f"{root}/f\n")
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        for taken, args in (("index-r002.tsv", ["--index"]), ("index-r002.tsv.gz", ["--index"]),
+                            ("index-old-r1234.tsv", ["--index", "--summary-prefix", "old"])):
+            (tmp_path / taken).write_text("a record\n")
+            with pytest.raises(SystemExit) as e:
+                parse_options("walkrm", ["--allowed-root", str(root), "--files-from", "l.txt", *args])
+            assert e.value.code == 2 and f"would write over index files that are here ({taken})" in capsys.readouterr().err
+            # under another prefix, or without --index, the run goes ahead and the file stays
+            parse_options("walkrm", ["--allowed-root", str(root), "--files-from", "l.txt", "--index", "--summary-prefix", "new"])
+            parse_options("walkrm", ["--allowed-root", str(root), "--files-from", "l.txt"])
+            assert (tmp_path / taken).read_text() == "a record\n"
+            (tmp_path / taken).unlink()
+    finally:
+        os.chdir(cwd)
+
+
 def test_a_list_gives_the_options_its_counts_and_takes_the_filters(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     (tmp_path / "l.txt").write_text(f"{root}/a/f\n{root}/a/g\n{root}/a/f\n")
     stale = tmp_path / "walkrm-skipped-r001.tsv"
     stale.write_text("from an earlier run\n")
+    kept = tmp_path / "walkrm-skipped-r001-run1.tsv"
+    kept.write_text("a copy someone kept\n")
     cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
@@ -181,7 +251,7 @@ def test_a_list_gives_the_options_its_counts_and_takes_the_filters(tmp_path):
     finally:
         os.chdir(cwd)
     assert a.listed == {"listed": 2, "duplicates": 1, "directories": 1} and a.dirs == []
-    assert a.files_from == str(tmp_path / "l.txt") and a.filters.selects and not stale.exists()
+    assert a.files_from == str(tmp_path / "l.txt") and a.filters.selects and not stale.exists() and kept.exists()
     with pytest.raises(FileNotFoundError, match="--files-from: no such file"):
         parse_options("walkrm", ["--allowed-root", str(root), "--files-from", str(tmp_path / "nope")])
 
@@ -289,6 +359,7 @@ def test_what_changed_or_was_read_since_the_index_is_skipped_with_the_reason(wal
     assert not (root / "keep" / "k.nc").exists() and (root / "v1" / "a.nc").exists() and (root / "v2" / "c.nc").exists()
     s = json.loads((tmp_path / "rm" / "s.json").read_text())
     assert s["skipped"] == {"vanished": 1, "not-selected": 1, "changed": 2, "read-since": 1} and s["exit_status"] == 0
+    assert s["vanished"] == 1 and s["skipped_lists"] == sorted(str(p) for p in (tmp_path / "rm").glob("walkrm-skipped-r*.tsv"))
     assert "(vanished 1, not-selected 1, changed 2, read-since 1)" in r.stdout
     assert "--> What was skipped, and why, is in walkrm-skipped-r*.tsv" in r.stdout
 
@@ -390,15 +461,20 @@ def test_a_big_list_is_handed_out_in_batches_to_every_rank(walk, tmp_path):
     for f in names:
         f.write_bytes(b"x")
     (root / "big" / "stays").write_bytes(b"x")
+    (root / "shared" / "deeper").mkdir(parents=True)       # emptied by every rank at once: tried, and counted, once
+    names += [root / "shared" / "deeper" / f"f{i:03d}" for i in range(600)]
+    for f in names[-600:]:
+        f.write_bytes(b"x")
     listed = tmp_path / "l.txt"
     listed.write_text("".join(f"{f}\n" for f in names))
     r = _walkrm(walk, root, tmp_path / "rm", listed, "--batch-files", "50", "--rmdir-empty-parents")
     assert r.ok, r.report()
-    assert r.ints(LIST_RE) == (2300, 2300, 2300, 0)
+    assert r.ints(LIST_RE) == (2900, 2900, 2900, 0)
     assert _everything(root) == ["big", "big/stays"]
     (handed,) = r.ints(r"--> Batches: [\d,]+ received in share replies, ([\d,]+) handed out")
-    assert handed == 46
-    assert r.ints(r"^--> Removed ([\d,]+) directories that this emptied") == (300,)
+    assert handed == 58
+    assert r.ints(r"^--> Removed ([\d,]+) directories that this emptied") == (302,)
+    assert json.loads((tmp_path / "rm" / "s.json").read_text())["removed"]["directories"] == 302
 
 
 @pytest.mark.mpi
