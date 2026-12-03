@@ -1,7 +1,10 @@
 """walkrm's summary, on rank 0 after the walk and the rmdir pass (no MPI)."""
 
-from hpc_file_utils.walk.common.formatting import format_number
-from hpc_file_utils.walk.rm.tool import DRYRUN_FILES
+from hpc_file_utils.walk.common.formatting import format_number, format_size
+from hpc_file_utils.walk.rm.tool import DRYRUN_FILES, SKIPPED_FILES
+
+# why a listed entry was left (--files-from), in the order the summary names them
+SKIP_REASONS = ('vanished', 'not-selected', 'changed', 'read-since', 'directory', 'refused', 'error')
 
 
 def rm_counts(stats, options):
@@ -19,8 +22,61 @@ def rm_counts(stats, options):
     }
 
 
+def list_counts(stats, options):
+    """What a --files-from run counted, for its lines (list_lines()) and for --summary-json:
+    'removed' is what a dry run would remove, 'skipped' the reasons that occurred."""
+    c = stats.counters
+    return {
+        'listed': options.listed['listed'],
+        'duplicates': options.listed['duplicates'],
+        'removed': c['removed'],
+        'bytes': c['removed_bytes'],
+        'directories': c['dirs_removed'],
+        'skipped': {reason: c['skip_' + reason] for reason in SKIP_REASONS if c['skip_' + reason]},
+    }
+
+
+def list_lines(stats, options, walk_seconds, rmdir_seconds):
+    """The lines printed after a walkrm --files-from run; the first is the one scripts read."""
+    k = list_counts(stats, options)
+    n = format_number
+    size = f"{format_size(k['bytes'])} ({n(k['bytes'])} bytes)"
+    nskipped = sum(k['skipped'].values())
+    why = f" ({', '.join(f'{reason} {n(count)}' for reason, count in k['skipped'].items())})" if nskipped else ''
+    if options.dry_run:
+        lines = [f"--> Dry run: would remove {n(k['removed'])} of {n(k['listed'])} listed entries, {size}; "
+                 f"would skip {n(nskipped)}{why}; listed in {DRYRUN_FILES}"]
+    else:
+        lines = [f"--> Removed {n(k['removed'])} of {n(k['listed'])} listed entries, {size}; skipped {n(nskipped)}{why}; "
+                 f"walk {walk_seconds:.1f} s"]
+        if options.rmdir_empty_parents:
+            lines.append(f"--> Removed {n(k['directories'])} directories that this emptied; {rmdir_seconds:.1f} s")
+    if nskipped:
+        lines.append(f'--> What was skipped, and why, is in {SKIPPED_FILES}')
+    if stats.num_errors:
+        lines.append(f'--> {n(stats.num_errors)} errors: see stderr')
+    return lines
+
+
+def list_summary(stats, options, skipped_lists, indexes):
+    """--files-from's fields of --summary-json, over rm_summary()'s: 'removed' gains the
+    bytes, and its 'directories' are the emptied ones removed."""
+    k = list_counts(stats, options)
+    return {
+        'files_from': options.files_from,
+        'listed': k['listed'],
+        'duplicates': k['duplicates'],
+        'removed': {'files': k['removed'], 'bytes': k['bytes'], 'directories': k['directories']},
+        'skipped': k['skipped'],
+        'skipped_lists': skipped_lists,
+        'index': indexes,
+    }
+
+
 def rm_lines(stats, options, walk_seconds, rmdir_seconds):
     """The lines printed after a walkrm run; the first is the one scripts read."""
+    if options.listed is not None:
+        return list_lines(stats, options, walk_seconds, rmdir_seconds)
     k = rm_counts(stats, options)
     n = format_number
     if options.dry_run:

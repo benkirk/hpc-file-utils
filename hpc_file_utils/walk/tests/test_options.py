@@ -274,9 +274,8 @@ def test_walksync_keeps_a_capable_rsync_on_path(tmp_path, monkeypatch):
     ("walkfind", ["--fail-on-errors"]),
     ("walksync", ["--fail-on-errors"]),
     ("walkstat", ["--batch-size", "1GiB"]),
-    ("walkrm", ["--summary-prefix", "p"]),
     ("walkrm", ["--threshold-size", "0"]),
-    ("walkrm", ["--index"]),
+    ("walkrm", ["--fail-on-errors"]),
 ])
 def test_a_tool_refuses_the_options_it_does_not_use(tmp_path, tool, args, capsys):
     """An option that would do nothing is a usage error, not silently accepted."""

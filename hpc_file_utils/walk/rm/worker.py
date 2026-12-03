@@ -22,18 +22,36 @@
 --dry-run lists every path that would be removed (directories included, the targets too
 unless --keep-root) in walkrm-dryrun-r{rank}.txt, and removes and chmods nothing.
 
+--files-from walks nothing: the batches are ListBatches, cut from the list by rank 0
+(rm/listing.py) and handed out by the Manager.
+
+  list     a ListBatch: for each of its directories, every component below the allowed
+           root is opened in its parent with O_NOFOLLOW (DirChain), so no symlink below
+           the root is followed, whatever is swapped in meanwhile; the directory must be
+           on the root's st_dev. Then each name: lstat through the directory, and the
+           entry is left, with a reason in walkrm-skipped-r{rank}.tsv, if it is gone
+           (vanished), is a directory, is no longer the file an index record described
+           (changed) or was read since (read-since), or fails a selecting filter
+           (not-selected). Otherwise unlink(name, dir_fd), and its record in the index.
+           A directory that cannot be reached that way is an error, its names 'refused'.
+  rmdir    --rmdir-empty-parents, after the walk (RmTool.finish_list()): the directories
+           this rank emptied, level by level; rmdir_emptied().
+
 Not guarded: a directory higher up the path swapped for a symlink between a scan and the
 open of a directory below it (only the last component is opened with O_NOFOLLOW).
 """
 
+import errno
 import logging
 import os
 import stat
 from typing import NamedTuple
 
 from hpc_file_utils.walk.common.formatting import printable
+from hpc_file_utils.walk.common.index import IndexWriter, encode_path, rank_index_name
 from hpc_file_utils.walk.common.worker import BaseWorker
-from hpc_file_utils.walk.rm.tool import DRYRUN_FILE
+from hpc_file_utils.walk.rm.listing import ListBatch
+from hpc_file_utils.walk.rm.tool import DRYRUN_FILE, SKIPPED_FILE
 
 log = logging.getLogger(__name__)
 
@@ -49,11 +67,60 @@ class RmBatch(NamedTuple):
     ino     : int
 
 
+class DirChain:
+    """The directories open on the way to the one whose names are being removed: an allowed
+    root, then each component below it, opened by name in its parent with O_NOFOLLOW. No
+    path below the root is ever looked up, so no symlink below it can be followed, now or
+    after someone swaps one in. Kept open from one directory to the next: sorted neighbors
+    share most of the way. close() between batches bounds how long a directory moved
+    elsewhere meanwhile could still be acted on."""
+
+    def __init__(self):
+        self.stack = []      # [(path, fd)], the root first
+
+    def open(self, root, dirname):
+        """The fd of dirname (root, or below it), the chain's to close; OSError from the
+        component that could not be opened (ELOOP or ENOTDIR for a symlink)."""
+        want = [root]
+        if dirname != root:
+            path = root
+            for part in dirname[len(root) + 1:].split('/'):
+                path = f'{path}/{part}'
+                want.append(path)
+        stack = self.stack
+        shared = 0
+        while shared < len(stack) and shared < len(want) and stack[shared][0] == want[shared]:
+            shared += 1
+        self.close(shared)
+        for path in want[shared:]:
+            if stack:
+                fd = os.open(os.path.basename(path), OPEN_DIR, dir_fd=stack[-1][1])
+            else:
+                fd = os.open(path, OPEN_DIR)
+            stack.append((path, fd))
+        return stack[-1][1]
+
+    def close(self, keep=0):
+        """Close all but the first 'keep' directories of the chain."""
+        while len(self.stack) > keep:
+            os.close(self.stack.pop()[1])
+
+
 class RmWorker(BaseWorker):
 
     def __init__(self):
         super().__init__()
         o = self.options
+        if o.listed is not None:     # --files-from
+            self.chain = DirChain()
+            self.files.append(self.chain)
+            self.skipped = self.rank_file(SKIPPED_FILE)
+            self.emptied = {}        # depth -> {directories this rank removed a name from}, for --rmdir-empty-parents
+            self.index = None
+            if o.index:
+                self.index = IndexWriter(rank_index_name(o.summary_prefix, self.rank), o.app, o.allowed_roots, how=o.index,
+                                         fields=(('dry-run', 'yes'),) if o.dry_run else ())
+                self.files.append(self.index)
         self.dry_run = o.dry_run
         self.keep = frozenset(o.dirs) if o.keep_root else frozenset()
         self.uid = os.geteuid()
@@ -160,8 +227,103 @@ class RmWorker(BaseWorker):
         if names:
             self.local_batches.append(RmBatch(dirname, names, dirstat.st_dev, dirstat.st_ino))
 
+    def skip(self, reason, path):
+        """A listed entry left where it is: counted by reason, and listed."""
+        self.stats.counters['skip_' + reason] += 1
+        self.skipped.write(f'{reason}\t{encode_path(path)}\n')
+
+    def open_listed(self, group):
+        """The fd of a ListGroup's directory, reached from its allowed root without
+        following a link and on the root's filesystem; None after skipping its names:
+        'vanished' if it is gone, else 'refused', with one error for the directory."""
+        dirname = group.dirname
+        try:
+            fd = self.chain.open(group.root, dirname)
+            if os.fstat(fd).st_dev != self.options.root_devs[group.root]:
+                raise OSError(errno.EXDEV, 'on another filesystem than its allowed root')
+        except FileNotFoundError:
+            reason = 'vanished'
+        except OSError as error:
+            reason = 'refused'
+            link = ' (no symlink is followed below an allowed root)' if error.errno in (errno.ELOOP, errno.ENOTDIR) else ''
+            self.error('remove from', f'{dirname}: {error.strerror}{link}')
+        else:
+            return fd
+        self.stats.num_items += len(group.names)
+        for name in group.names:
+            self.skip(reason, f'{dirname}/{name}')
+        return None
+
+    def process_list(self, batch):
+        """A ListBatch (--files-from): each name unlinked in its directory if it is still
+        what the list and the filters say, else skipped with the reason."""
+        st = self.stats
+        c = st.counters
+        select = self.select
+        dry_run = self.dry_run
+        index = self.index
+        S_ISDIR = stat.S_ISDIR
+        self.chain.close()
+        for group in batch.groups:
+            fd = self.open_listed(group)
+            if fd is None:
+                continue
+            dirname = group.dirname
+            expects = group.expects
+            removed = 0
+            for i, name in enumerate(self.ticked(group.names)):
+                st.num_items += 1
+                path = f'{dirname}/{name}'
+                try:
+                    s = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    self.skip('vanished', path)
+                    continue
+                except OSError as error:
+                    self.error('stat', f'{path}: {error.strerror}')
+                    self.skip('error', path)
+                    continue
+                if S_ISDIR(s.st_mode):
+                    self.skip('directory', path)
+                    continue
+                e = expects[i] if expects is not None else None
+                if e is not None:
+                    if (s.st_ino, s.st_size, s.st_mtime_ns // 1_000_000_000) != (e.ino, e.size, e.mtime):
+                        self.skip('changed', path)
+                        continue
+                    if s.st_atime_ns // 1_000_000_000 > e.atime:
+                        self.skip('read-since', path)
+                        continue
+                if select is not None and not select(s):
+                    self.skip('not-selected', path)
+                    continue
+                if dry_run:
+                    self.dryrun.write(printable(path) + '\n')
+                else:
+                    try:
+                        os.unlink(name, dir_fd=fd)
+                    except FileNotFoundError:
+                        self.skip('vanished', path)
+                        continue
+                    except OSError as error:
+                        self.error('remove', f'{path}: {error.strerror}')
+                        self.skip('error', path)
+                        continue
+                removed += 1
+                c['removed_bytes'] += s.st_size
+                st.total_size += s.st_size
+                if index is not None:
+                    index.add(path, s)
+            c['removed'] += removed
+            st.num_files += removed
+            if removed and not dry_run:
+                self.emptied.setdefault(dirname.count('/'), set()).add(dirname)
+
     def process_batch(self, batch):
         """Unlink an RmBatch's names (ours or shared) in the directory scanned, or list them (--dry-run)."""
+        if isinstance(batch, ListBatch):
+            self.process_list(batch)
+            return
         c = self.stats.counters
         join = os.path.join
         if self.dry_run:
@@ -227,3 +389,48 @@ def rmdir_pass(walker, dirs, keep):
     finally:
         if parent_fd is not None:
             os.close(parent_fd)
+
+
+def rmdir_emptied(walker, dirs, roots):
+    """One level of --rmdir-empty-parents on this rank: rmdir each of dirs, through its
+    parent opened with O_NOFOLLOW (as rmdir_pass()), and return the parents of the ones
+    that went, less the allowed roots: this rank's to try at the next level up. Never a
+    root; a directory that still holds something stays and is no error, nor is one
+    another rank removed first."""
+    c = walker.stats.counters
+    up = []
+    parent_fd, parent = None, None
+    try:
+        for path in sorted(dirs):
+            if path in roots:
+                continue
+            head, name = os.path.split(path)
+            if head != parent:
+                if parent_fd is not None:
+                    os.close(parent_fd)
+                    parent_fd = None
+                parent = head
+                try:
+                    parent_fd = os.open(head, OPEN_DIR)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    walker.error('open directory', f'{head}: {error}')
+                    continue
+            if parent_fd is None:
+                continue
+            try:
+                os.rmdir(name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    walker.error('remove directory', f'{path}: {error}')
+                continue
+            c['dirs_removed'] += 1
+            if head not in roots:
+                up.append(head)
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+    return up
