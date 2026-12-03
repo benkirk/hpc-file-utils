@@ -87,7 +87,7 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
 
     if args.dirs_from is not None:
         args.dirs = args.dirs + read_dirs_file(args.dirs_from)
-    if not args.dirs:
+    if not args.dirs and tool.needs_dirs(args):
         parser.error('no directory to walk: give --dirs DIR [DIR ...] or --dirs-from FILE')
 
     # consistency checks

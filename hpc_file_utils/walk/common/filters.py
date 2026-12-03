@@ -118,10 +118,12 @@ def add_filter_options(parser: argparse.ArgumentParser, tool=None) -> None:
         for flag, options in filter_flags():
             parser.add_argument(flag, help=argparse.SUPPRESS, **options)
         return
-    g = parser.add_argument_group('filters', 'Like find\'s tests; different kinds AND together. '
+    g = parser.add_argument_group('filters', getattr(tool, 'filters_help', None) or
+                                  'Like find\'s tests; different kinds AND together. '
                                   f'--exclude prunes (never stat\'ed or descended); the others select what is '
                                   f'{selects}, and are tested on every entry, directories included, without '
                                   'stopping the descent.')
+    prunes = getattr(tool, 'prunes', True)
     help = {
         '--exclude': 'Skip entries whose name matches GLOB (fnmatch, case-sensitive; repeatable): '
                      'never stat\'ed or descended, like find\'s -name GLOB -prune',
@@ -138,7 +140,7 @@ def add_filter_options(parser: argparse.ArgumentParser, tool=None) -> None:
         help[f'--{f}-older'] = f'Only entries whose {f} is before WHEN: {WHEN_HELP}'
         help[f'--{f}-newer'] = f'Only entries whose {f} is after WHEN'
     for flag, options in filter_flags():
-        g.add_argument(flag, help=help[flag], **options)
+        g.add_argument(flag, help=help[flag] if prunes or flag != '--exclude' else argparse.SUPPRESS, **options)
 
 
 def filter_flags():
