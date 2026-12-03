@@ -173,6 +173,7 @@ class WalkStats:
         self.heaps = {name: new_heap() for name in HEAPS}
         self.user_heaps = {name: defaultdict(new_heap) for name in HEAPS}   # name -> uid -> heap
         self.ranks = []       # RankInfo, one per rank merged in
+        self.written = []     # the per-rank output files opened in this run (BaseWorker.run()), by name
         # walkstat: directories whose entries were split over several stat batches, path ->
         # DirTotals; their parts are added up here, and listed by finish_directories()
         self.partial_dirs = {}
@@ -243,6 +244,7 @@ class WalkStats:
                     continue
                 self.user_heaps[name][uid].merge(heap)
         self.ranks += other.ranks
+        self.written += other.written
         self.counters.update(other.counters)
         _add_into(self.partial_dirs, other.partial_dirs)
         return self

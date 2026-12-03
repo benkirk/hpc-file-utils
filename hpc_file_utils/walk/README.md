@@ -490,7 +490,8 @@ lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there 
 `removed` (`files` and `directories`: what a dry run would remove), `chmod`, `vanished`,
 `cross_device`, `kept` (the `--keep-root` targets), `rmdir_seconds` and `lists` (the dry
 run's). The other three tools write the common fields only, for now. File names are
-absolute paths.
+absolute paths, and only of files this run wrote: a rank with nothing to write opens no
+file, so an earlier run's can still be lying in the directory under the same name.
 
 How to read it:
 

@@ -199,3 +199,22 @@ def test_dirs_from_walks_every_directory_listed(walk, golden_tree, tmp_path):
 def test_bad_options_are_refused(walk, golden_tree, tmp_path, args, message):
     r = walk.run("walkfind", [golden_tree.root], cwd=tmp_path, args=args)
     assert not r.timed_out and r.returncode != 0 and message in r.stderr, r.report()
+
+
+def test_summary_json_names_only_the_files_this_run_wrote(walk, tmp_path):
+    """A rank with nothing to list opens no file, so one an earlier run left under its name
+    stays: the JSON's lists and index are the files written now, not the ones lying there."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "only").write_text("x")
+    cwd = tmp_path / "run"
+    cwd.mkdir()
+    for rank in (1, 2, 3):
+        (cwd / f"walkfind-r{rank:03d}.list").write_text("/stale\n")
+        (cwd / f"index-r{rank:03d}.tsv").write_text("stale\n")
+    r = walk.run("walkfind", [root], cwd=cwd, args=["--index", "--summary-json", "s.json"])
+    assert r.ok, r.report()
+    s = json.loads((cwd / "s.json").read_text())
+    for names, pattern in ((s["lists"], "walkfind-r*.list"), (s["index"], "index-r*.tsv")):
+        fresh = sorted(str(p) for p in cwd.glob(pattern) if "stale" not in p.read_text())
+        assert names == fresh and len(fresh) == 1, r.report()
