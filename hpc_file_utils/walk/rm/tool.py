@@ -237,18 +237,16 @@ class RmTool(Tool):
 
     def summary_fields(self, manager, stats):
         from hpc_file_utils.walk.common.index import GZIP_SUFFIX, rank_index_name
+        from hpc_file_utils.walk.find.tool import present
         from hpc_file_utils.walk.rm.report import list_summary, rm_summary
         o = manager.options
         workers = range(1, manager.nranks)
-
-        def present(names):
-            return [os.path.abspath(name) for name in names if os.path.exists(name)]
-
-        fields = rm_summary(stats, o, manager.rmdir_seconds, present(DRYRUN_FILE.format(r) for r in workers))
+        fields = rm_summary(stats, o, manager.rmdir_seconds, present((DRYRUN_FILE.format(r) for r in workers), stats.written))
         if o.listed is not None:
             suffix = GZIP_SUFFIX if o.index == 'gz' else ''
             indexes = [rank_index_name(o.summary_prefix, r) + suffix for r in workers] if o.index else []
-            fields.update(list_summary(stats, o, present(SKIPPED_FILE.format(r) for r in workers), present(indexes)))
+            fields.update(list_summary(stats, o, present((SKIPPED_FILE.format(r) for r in workers), stats.written),
+                                       present(indexes, stats.written)))
         return fields
 
     def make_worker(self):

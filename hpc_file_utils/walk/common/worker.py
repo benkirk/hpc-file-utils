@@ -319,4 +319,6 @@ class BaseWorker(MPIClass):
             self.drain_local_work()
 
         for f in self.files:
+            if getattr(f, 'file', None) is not None:     # opened: written in this run, not left by an earlier one
+                self.stats.written.append(f.name)
             f.close()

@@ -589,7 +589,9 @@ lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there 
 run's). With `--files-from` it also has `files_from`, `listed`, `duplicates`, `skipped` (a
 count for each reason that occurred), `skipped_lists` and `index`, and `removed` holds
 `files`, `bytes` and `directories` (the emptied ones). The other three tools write the common
-fields only, for now. File names are absolute paths.
+fields only, for now. File names are absolute paths, and only of files this run wrote: a
+rank with nothing to write opens no file, so an earlier run's can still be lying in the
+directory under the same name.
 
 How to read it:
 

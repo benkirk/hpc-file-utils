@@ -12,10 +12,12 @@ LIST_FILE = 'walkfind-r{:03d}.list'     # each worker's list, in the working dir
 LIST_GLOB = 'walkfind-r[0-9][0-9][0-9]*.list'
 
 
-def present(names):
-    """Of these files in the working directory, the ones that exist, as absolute paths (a
-    rank with nothing to write leaves no file)."""
-    return [os.path.abspath(name) for name in names if os.path.exists(name)]
+def present(names, written):
+    """Of these files in the working directory, the ones this run wrote (stats.written) and
+    that are still there, as absolute paths. A rank with nothing to write opens no file,
+    so one left by an earlier run in the same directory can be lying under its name."""
+    written = set(written)
+    return [os.path.abspath(name) for name in names if name in written and os.path.exists(name)]
 
 
 class FindTool(Tool):
@@ -82,7 +84,8 @@ class FindTool(Tool):
         workers = range(1, manager.nranks)
         suffix = GZIP_SUFFIX if o.index == 'gz' else ''
         indexes = [rank_index_name(o.summary_prefix, r) + suffix for r in workers] if o.index else []
-        return find_summary(stats, o, present(LIST_FILE.format(r) for r in workers), present(indexes))
+        return find_summary(stats, o, present((LIST_FILE.format(r) for r in workers), stats.written),
+                            present(indexes, stats.written))
 
     def make_worker(self):
         from hpc_file_utils.walk.find.worker import FindWorker
