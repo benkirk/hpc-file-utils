@@ -92,7 +92,7 @@ def main(app, argv=None):
         from hpc_file_utils.walk.common.manager import Manager
         if args.verbose:
             print(f'All Options: {args}')
-        else:
+        elif args.dirs:      # none: the tool's work is not a walk (walkrm --files-from), and its banner says what it is
             print(f'Processing Directories: {args.dirs}')
         for line in tool.banner(args):
             print(line)

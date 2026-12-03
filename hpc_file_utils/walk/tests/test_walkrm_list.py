@@ -427,3 +427,4 @@ def test_an_empty_list_ends_at_once(walk, tmp_path):
     r = _walkrm(walk, root, tmp_path / "rm", listed)
     assert r.ok, r.report()
     assert r.ints(LIST_RE) == (0, 0, 0, 0)
+    assert r.stdout.startswith("Removing the 0 entries listed in ") and "Processing Directories" not in r.stdout
