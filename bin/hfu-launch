@@ -1,0 +1,135 @@
+#!/bin/bash
+#
+# hfu-launch: run one of this install's MPI tools on every rank of the job, with the
+# launcher and the options that fit the host. For the scripts that use an install
+# (deploy/README.md, "Using the install"), so that none keeps its own copy of this.
+#
+#   ${HFU_ROOT}/bin/hfu-launch [options] <tool> [the tool's arguments...]
+#
+#   --depth N    CPUs per rank [the job's CPUs per rank on a node, at most 4]
+#   --bind none  no CPU binding at all (instead of --depth)
+#   --np N       ranks [what the launcher takes from the job]
+#   --mpi WORDS  more words for the launcher, split on blanks, after ours
+#   --print      show the command line and where the tool is; run nothing
+#   -h, --help   this text
+#
+# It activates the install it belongs to (etc/config_env.sh: the host's modules, its conda
+# env) in this process only, so the caller's modules and environment are untouched; it
+# stays in the caller's directory, and it ends with the launcher's exit status.
+#
+# The launcher follows the MPI the env was built with (HFU_MPI, etc/config_env.sh):
+#   host   cray-mpich under PALS (derecho), inside a PBS job only:
+#            mpiexec --no-transfer --cpu-bind depth --depth N
+#   conda  conda-forge Open MPI (casper, laptops, CI):
+#            mpiexec -x PATH [--hostfile $PBS_NODEFILE]
+#          -x PATH because the env is active on this node only; no binding of ours unless
+#          --depth (--map-by slot:PE=N --bind-to core) or --bind none (--bind-to none)
+#
+# NCAR_HOST names the host, as for config_env.sh. HFU_LAUNCH_CONFIG names another file
+# to source in place of etc/config_env.sh: the tests use it.
+
+usage()
+{
+    sed -n '3,/^$/{ s/^# \{0,1\}//; p; }' "${BASH_SOURCE[0]}"
+}
+
+die()
+{
+    echo "hfu-launch: $*" >&2
+    exit 2
+}
+
+depth='' bind='' np='' print=no
+extra=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)  usage; exit 0 ;;
+        --print)    print=yes; shift ;;
+        --depth|--bind|--np|--mpi)
+            [[ $# -ge 2 ]] || die "$1 needs a value"
+            case "$1" in
+                --depth) depth=$2 ;;
+                --bind)  bind=$2 ;;
+                --np)    np=$2 ;;
+                --mpi)   # split on blanks into words, never through a shell: no quotes, no globs
+                         [[ $2 =~ ^[-A-Za-z0-9_.,=:/@+%[:space:]]*$ ]] \
+                             || die "--mpi '$2': only letters, digits, blanks and -_.,=:/@+% (split on blanks, no quoting)"
+                         read -r -a words <<< "$2"
+                         extra+=("${words[@]}") ;;
+            esac
+            shift 2 ;;
+        --)         shift; break ;;
+        -*)         die "unknown option $1 (--help lists them; the tool's own options follow its name)" ;;
+        *)          break ;;
+    esac
+done
+[[ $# -ge 1 ]] || die "which tool? (hfu-launch [options] <tool> [arguments...])"
+tool=$1
+shift
+[[ ${tool} =~ ^[A-Za-z0-9_.-]+$ ]] || die "'${tool}' is not the name of a tool"
+[[ -z ${depth} || ${depth} =~ ^[1-9][0-9]*$ ]] || die "--depth '${depth}' is not a number of CPUs"
+[[ -z ${np} || ${np} =~ ^[1-9][0-9]*$ ]] || die "--np '${np}' is not a number of ranks"
+[[ -z ${bind} || ${bind} == none ]] || die "--bind takes 'none' (for a number of CPUs per rank: --depth N)"
+[[ -z ${bind} || -z ${depth} ]] || die "--depth and --bind none exclude each other"
+
+root="$(cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.." && pwd)" || die "cannot find my install"
+
+# The install's environment, in this process. config_env.sh needs NCAR_HOST to pick the
+# env on GLADE, where one checkout holds an env per host; a guess here would activate
+# (or try to build) the wrong one.
+if [[ -z ${NCAR_HOST:-} && ( -e ${root}/conda-env-derecho || -e ${root}/conda-env-casper ) ]]; then
+    die "NCAR_HOST is not set (derecho or casper): this install has an env per host"
+fi
+# its messages to stderr: the tool's stdout is parsed
+# shellcheck source=/dev/null
+source "${HFU_LAUNCH_CONFIG:-${root}/etc/config_env.sh}" 1>&2 || die "cannot activate ${root}"
+exe="$(command -v "${tool}")" || die "no ${tool} in ${root}'s environment"
+
+# depth_default : the CPUs a rank can have on a node of this job, at most 4 (the measured
+# sweet spot at 32 ranks a node; the walk README, "CPU binding"): the node's CPUs (PBS's
+# NCPUS, the chunk's ncpus) over the ranks PBS put on the first node.
+depth_default()
+{
+    local cpus ranks=1 d
+    cpus="${NCPUS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+    if [[ -r ${PBS_NODEFILE:-} ]]; then
+        ranks="$(grep -c -x -F -e "$(head -n 1 "${PBS_NODEFILE}")" "${PBS_NODEFILE}")"
+    fi
+    d=$(( cpus / (ranks > 0 ? ranks : 1) ))
+    (( d > 4 )) && d=4
+    (( d < 1 )) && d=1
+    echo "${d}"
+}
+
+case "${HFU_MPI_MODE:-conda}" in
+    host)
+        [[ ${print} == yes || -n ${PBS_JOBID:-} ]] \
+            || die "the host MPI (cray-mpich) launches only inside a PBS job: submit one, or qsub -I"
+        launch=(mpiexec --no-transfer)
+        if [[ ${bind} == none ]]; then
+            launch+=(--cpu-bind none)
+        else
+            launch+=(--cpu-bind depth --depth "${depth:-$(depth_default)}")
+        fi
+        ;;
+    conda)
+        launch=(mpiexec -x PATH)
+        [[ -n ${PBS_NODEFILE:-} ]] && launch+=(--hostfile "${PBS_NODEFILE}")
+        if [[ ${bind} == none ]]; then
+            launch+=(--bind-to none)
+        elif [[ -n ${depth} ]]; then
+            launch+=(--map-by "slot:PE=${depth}" --bind-to core)
+        fi
+        ;;
+    *)  die "HFU_MPI_MODE='${HFU_MPI_MODE}' after ${HFU_LAUNCH_CONFIG:-etc/config_env.sh}: expected host or conda" ;;
+esac
+[[ -n ${np} ]] && launch+=(-n "${np}")
+launch+=("${extra[@]}")
+
+echo "hfu-launch: ${tool} is ${exe}; mpiexec is $(command -v mpiexec || echo '(not found)')" >&2
+if [[ ${print} == yes ]]; then
+    printf '%q ' "${launch[@]}" "${exe}" "$@"
+    echo
+    exit 0
+fi
+exec "${launch[@]}" "${exe}" "$@"
