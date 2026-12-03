@@ -6,6 +6,7 @@ prints, and its walked count is every entry find visits (pruned directories list
 contents not). Only predicates GNU and BSD find both accept (see test_filtering.py).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -130,9 +131,11 @@ def test_index_records_the_matches(walk, golden_tree, tmp_path):
 def test_an_unreadable_directory_fails_the_run(walk, unreadable_tree, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root reads a mode-000 directory")
-    r, listed = walkfind(walk, unreadable_tree.root, tmp_path, "--name", "*.dat")
+    r, listed = walkfind(walk, unreadable_tree.root, tmp_path, "--name", "*.dat", "--summary-json", "s.json")
     assert not r.timed_out and walk.exit_status_matches(r.returncode, 1), r.report()
     assert "Cannot scan" in r.stderr and listed == [f"{unreadable_tree.root}/ok/a.dat"]
+    s = json.loads((tmp_path / "s.json").read_text())
+    assert (s["exit_status"], s["errors"], s["matched"]["total"]) == (1, 1, 1)
 
 
 def test_symlinks_are_listed_never_followed(walk, tmp_path):
@@ -153,6 +156,27 @@ def test_symlinks_are_listed_never_followed(walk, tmp_path):
         assert r.ok, r.report()
         assert set(listed) == {f"{root}/{name}" for name in names}, types
         assert r.ints(FIND_RE)[:2] == (6, 4)       # the link to a directory is an entry, never a directory scanned
+
+
+def test_summary_json_says_what_the_find_line_says(walk, golden_tree, tmp_path):
+    """--summary-json: the counts of the 'Find:' line, the exit status and where the list is;
+    an earlier file of that name is replaced."""
+    (tmp_path / "s.json").write_text("from an earlier run")
+    r, listed = walkfind(walk, golden_tree.root, tmp_path, "--exclude", "odd names", "--type", "f,l",
+                         "--summary-json", "s.json", "--index")
+    assert r.ok, r.report()
+    s = json.loads((tmp_path / "s.json").read_text())
+    walked, dirs, matched = r.ints(FIND_RE)
+    assert (s["hfu_summary"], s["tool"], s["exit_status"], s["errors"], s["ranks"]) == (1, "walkfind", 0, 0, 4)
+    assert s["dirs"] == [str(golden_tree.root)] and "--type f,l" in s["filters"]
+    assert s["walked"] == {"entries": walked, "directories": dirs}
+    assert s["matched"]["total"] == matched == len(listed)
+    assert set(s["matched"]["by_type"]) == {"f", "l"} and sum(s["matched"]["by_type"].values()) == matched
+    assert f"({s['matched']['bytes']:,} bytes)" in r.stdout
+    assert s["excluded"] == 1 and s["not_selected"] == r.ints(r"^--> Not listed: ([\d,]+) ")[0]
+    assert s["output"] == str(tmp_path / "found.list") and s["lists"] == [] and s["print0"] is True
+    assert s["index"] == sorted(str(p) for p in tmp_path.glob("index-r*.tsv")) != []
+    assert not (tmp_path / "s.json.tmp").exists()
 
 
 @pytest.mark.parametrize("args, message", [

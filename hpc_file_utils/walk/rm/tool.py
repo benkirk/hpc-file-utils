@@ -130,6 +130,12 @@ class RmTool(Tool):
         from hpc_file_utils.walk.rm.report import rm_lines
         print('\n'.join(rm_lines(stats, manager.options, manager.walk_elapsed, manager.rmdir_seconds)), flush=True)
 
+    def summary_fields(self, manager, stats):
+        from hpc_file_utils.walk.rm.report import rm_summary
+        names = (DRYRUN_FILE.format(r) for r in range(1, manager.nranks))
+        return rm_summary(stats, manager.options, manager.rmdir_seconds,
+                          [os.path.abspath(name) for name in names if os.path.exists(name)])
+
     def make_worker(self):
         from hpc_file_utils.walk.rm.worker import RmWorker
         return RmWorker()

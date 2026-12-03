@@ -98,6 +98,22 @@ def test_missing_directory(tmp_path):
         parse_options("walkstat", ["--dirs", str(tmp_path / "nope")])
 
 
+def test_summary_json_names_a_file_and_removes_an_earlier_one(tmp_path, capsys):
+    """An earlier run's FILE is gone as soon as the option is read, even when the run is
+    then refused: a FILE that exists is always the run's own."""
+    old = tmp_path / "s.json"
+    old.write_text("{}")
+    a = parse_options("walkfind", ["--dirs", str(tmp_path), "--summary-json", str(old)])
+    assert a.summary_json == str(old) and not old.exists()
+    assert parse_options("walkfind", ["--dirs", str(tmp_path)]).summary_json is None
+    old.write_text("{}")
+    with pytest.raises(FileNotFoundError, match="no such directory"):
+        parse_options("walkfind", ["--dirs", str(tmp_path / "nope"), "--summary-json", str(old)])
+    assert not old.exists()
+    with pytest.raises(FileNotFoundError, match="--summary-json: no such directory"):
+        parse_options("walkfind", ["--dirs", str(tmp_path), "--summary-json", str(tmp_path / "nope" / "s.json")])
+
+
 def test_walksync_options(tmp_path):
     src, dest = tmp_path / "src", tmp_path / "dest"
     src.mkdir(), dest.mkdir()

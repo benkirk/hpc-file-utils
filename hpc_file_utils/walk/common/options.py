@@ -46,6 +46,7 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
     parser.add_argument('--dirs-per-dispatch', default=8, type=int, metavar='N', help='Directories the Manager hands an idle worker at once (default: 8)')
     parser.add_argument('--batch-files', default=1000, type=int, metavar='N', help=f'Names per batch, the unit of work an idle rank can take from a busy one: {tool.batch_help} (default: 1000)')
     parser.add_argument('--profile', action='store_true', help='Every rank writes a cProfile of its run to profile-r{rank}.prof in the working directory (read with python -m pstats)')
+    parser.add_argument('--summary-json', metavar='FILE', help='Rank 0 also writes the run\'s counts and its exit status to FILE as one JSON object, for a script to read instead of the "-->" lines (the walk README, "The summary as JSON"). An earlier FILE is removed before the walk, and FILE appears, by a rename, when the run ends: no FILE means the run did not end')
 
     # the options only some tools take. A tool that does not use one does not accept it;
     # the options still carry every name, at its default, so no reader has to ask which tool runs.
@@ -73,6 +74,15 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
     args = parser.parse_args(argv)
     args.app = appname
     args.verb = tool.verb
+
+    # first, before anything can refuse the run: an earlier run's summary must never be
+    # read as this one's, so FILE is gone from here until this run ends
+    if args.summary_json is not None:
+        args.summary_json = os.path.abspath(args.summary_json)
+        if not os.path.isdir(os.path.dirname(args.summary_json)):
+            raise FileNotFoundError(f'--summary-json: no such directory: {os.path.dirname(args.summary_json)}')
+        if os.path.lexists(args.summary_json):
+            os.unlink(args.summary_json)
 
     # consistency checks
     if args.local_queue_max < 2:
@@ -111,3 +121,4 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
 
     tool.check(parser, args)
     return args
+

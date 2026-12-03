@@ -107,11 +107,16 @@ def main(app, argv=None):
     tool.finish(walker)          # collective if the tool makes it so (walkrm's rmdir pass)
 
     stats = walker.collect()     # collective; the combined stats on rank 0 only
+    # exit-status policy: collect() summed the error counts on every rank
+    status = tool.exit_status(walker.total_errors, walker.options)
     if rank == 0:
         report(walker, stats, tool)
+        if walker.options.summary_json is not None:
+            from hpc_file_utils.walk.common.summary import run_fields, write_summary
+            write_summary(walker.options.summary_json,
+                          {**run_fields(walker, stats, tool, status), **tool.summary_fields(walker, stats)})
 
-    # exit-status policy: collect() summed the error counts on every rank
-    return rank_exit_status(comm, rank, tool.exit_status(walker.total_errors, walker.options))
+    return rank_exit_status(comm, rank, status)
 
 
 # rank 0 waits this long, after every rank finalized MPI, before it exits with a non-zero status

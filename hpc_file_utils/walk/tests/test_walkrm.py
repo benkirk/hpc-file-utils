@@ -3,6 +3,7 @@ refusal leaves the tree as it was. MPI end to end on a private golden tree (its 
 subtree, symlinks, a fifo, hard links), find(1) as the oracle for the counts and the dry
 run's list; the scan's guards in-process."""
 
+import json
 import os
 import re
 import stat
@@ -108,6 +109,34 @@ def test_a_big_directory_is_unlinked_by_several_ranks(walk, tmp_path):
     (shared,) = r.ints(r"--> Batches: ([\d,]+) received in share replies")
     assert shared > 0, r.report()
     assert r.ints(REMOVED_RE)[:2] == (2000, 2)
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("dry", [True, False], ids=["dry-run", "real"])
+def test_many_targets_and_the_summary_json(walk, tmp_path, dry):
+    """--summary-json says what the summary line says."""
+    root = tmp_path / "allowed"
+    targets = [root / f"v{i:03d}" for i in range(40)]
+    for t in targets:
+        (t / "sub").mkdir(parents=True)
+        (t / "a.dat").write_bytes(b"x")
+        os.symlink("a.dat", t / "sub" / "link")
+    (root / "keep").mkdir()
+    (root / "keep" / "b.dat").write_bytes(b"x")
+    run = tmp_path / "run"
+    r = walk.run("walkrm", targets, cwd=run, args=["--allowed-root", root, "--summary-json", "s.json",
+                                                   *(["--dry-run"] if dry else [])])
+    assert r.ok, r.report()
+    s = json.loads((run / "s.json").read_text())
+    files, dirs = r.ints(DRY_RE if dry else REMOVED_RE)[:2]
+    assert (files, dirs) == (80, 80)
+    assert (s["tool"], s["exit_status"], s["dry_run"]) == ("walkrm", 0, dry)
+    assert s["removed"] == {"files": files, "directories": dirs} and s["kept"] == []
+    assert s["dirs"] == [os.path.realpath(t) for t in targets] and s["allowed_roots"] == [os.path.realpath(root)]
+    assert s["lists"] == (sorted(str(p) for p in run.glob("walkrm-dryrun-r*.txt")) if dry else [])
+    assert bool(s["lists"]) == dry
+    assert sorted(p.name for p in root.iterdir()) == (["keep"] + [t.name for t in targets] if dry else ["keep"])
+    assert (root / "keep" / "b.dat").exists()
 
 
 def _refusals(tree, tmp_path):

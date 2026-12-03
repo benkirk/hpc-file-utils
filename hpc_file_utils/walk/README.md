@@ -97,6 +97,7 @@ Every tool takes these. Sizes are binary whatever the suffix: `10MB` is 10 × 10
 | `--local-queue-max N` | 1000 | Subdirectories a worker keeps; past this it sends the oldest half to the Manager |
 | `--dirs-per-dispatch N` | 8 | Directories the Manager hands an idle worker at once |
 | `--profile` | off | Every rank writes `profile-r{rank}.prof` (cProfile; read with `python -m pstats`) |
+| `--summary-json FILE` | none | Rank 0 also writes the run's counts and exit status to FILE as JSON. See [The summary as JSON](#the-summary-as-json) |
 
 The report options belong to `walkstat`, and to `walksync` when it is asked for a summary:
 
@@ -364,6 +365,8 @@ What to expect:
   ```
 
   then what was excluded or pruned, what the filters dropped, and where the list is.
+  `--summary-json FILE` gives a script the same counts without parsing the line
+  ([The summary as JSON](#the-summary-as-json)).
 
 `sync/` runs it as its HSM preflight: `--name 'COLD_STORAGE*' --prune-matches`.
 
@@ -438,6 +441,63 @@ finished.
 
 Errors go to stderr as `[rank] LEVEL message`, and every tool ends with
 `--> N entries could not be scanned (see stderr)` when there were any.
+
+### The summary as JSON
+
+`--summary-json FILE` makes rank 0 write the run's counts and its exit status to FILE as one
+JSON object, so a script need not parse the `-->` lines. The lines are still printed.
+
+```json
+{
+ "hfu_summary": 1,
+ "tool": "walkfind",
+ "exit_status": 0,
+ "errors": 0,
+ "ranks": 32,
+ "dirs": ["/glade/campaign/proj"],
+ "filters": "--type f,l",
+ "started": "2026-12-03T10:15:02",
+ "ended": "2026-12-03T10:16:07",
+ "walk_seconds": 64.118,
+ "walked": {"entries": 1200000, "directories": 45000},
+ "matched": {"total": 500000, "bytes": 1234567890, "by_type": {"f": 400000, "l": 100000}},
+ "excluded": 0,
+ "pruned": 0,
+ "not_selected": 700000,
+ "print0": false,
+ "output": "/glade/work/me/run1/found.list",
+ "lists": [],
+ "index": []
+}
+```
+
+| field | |
+|---|---|
+| `hfu_summary` | The format's version, 1. Fields may be added: ignore the ones you do not know |
+| `exit_status` | The status the tool exits with. Read it here: under PALS the launcher may report 143 for any non-zero status |
+| `errors` | What could not be read, scanned, copied or removed, summed over the ranks |
+| `dirs`, `filters` | The directories walked (`walkrm`: the targets, resolved) and the filters as the banner prints them, or `null` |
+| `started`, `ended`, `walk_seconds` | Local times; `started` is the "now" that ages such as `--mtime-older 5y` are measured from |
+| `walked` | The tool's two counts of the walk. `walkfind`: the entries below the roots and the directories scanned, as in its `Find:` line |
+
+`walkfind` adds `matched` (the total, its bytes, and the count of each type that matched),
+`excluded`, `pruned` and `not_selected` (the numbers of its `Not walked:` and `Not listed:`
+lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there is no
+`--output`) and `index` (the index files written). `walkrm` adds `dry_run`, `allowed_roots`,
+`removed` (`files` and `directories`: what a dry run would remove), `chmod`, `vanished`,
+`cross_device`, `kept` (the `--keep-root` targets), `rmdir_seconds` and `lists` (the dry
+run's). The other three tools write the common fields only, for now. File names are
+absolute paths.
+
+How to read it:
+
+- **Check the launcher's status first**, then the file. A usage error (exit 2) is found
+  before the option is read and leaves an earlier FILE in place.
+- **A FILE that exists is otherwise this run's.** Once the option is read, an earlier FILE is
+  removed, and the new one appears by a rename when the run ends. No FILE means the run was
+  refused, was killed, or aborted.
+- A name that is not valid UTF-8 is written with `\udcXX` escapes, which Python's `json`
+  turns back into the name `os.fsencode()` accepts.
 
 ## Indexes
 
