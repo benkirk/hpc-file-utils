@@ -135,6 +135,26 @@ def test_an_unreadable_directory_fails_the_run(walk, unreadable_tree, tmp_path):
     assert "Cannot scan" in r.stderr and listed == [f"{unreadable_tree.root}/ok/a.dat"]
 
 
+def test_symlinks_are_listed_never_followed(walk, tmp_path):
+    """A tree that publishes its files as links: --type f is the files, not the links to
+    them; a link to a directory is one entry, not walked; a root that is a link is walked."""
+    tree = tmp_path / "tree"
+    (tree / "files" / "d1").mkdir(parents=True)
+    (tree / "v1").mkdir()
+    (tree / "files" / "d1" / "x.nc").write_text("data")
+    os.symlink("../files/d1/x.nc", tree / "v1" / "x.nc")
+    os.symlink("files", tree / "dirlink")
+    root = tmp_path / "root-link"
+    os.symlink(tree, root)
+    for types, names in (("f", {"files/d1/x.nc"}),
+                         ("l", {"v1/x.nc", "dirlink"}),
+                         ("f,l", {"files/d1/x.nc", "v1/x.nc", "dirlink"})):
+        r, listed = walkfind(walk, root, tmp_path / f"run-{types}", "--type", types)
+        assert r.ok, r.report()
+        assert set(listed) == {f"{root}/{name}" for name in names}, types
+        assert r.ints(FIND_RE)[:2] == (6, 4)       # the link to a directory is an entry, never a directory scanned
+
+
 @pytest.mark.parametrize("args, message", [
     (["--prune-matches"], "--prune-matches needs --name"),
     (["--name", "a/b"], "cannot be empty or hold a '/'"),

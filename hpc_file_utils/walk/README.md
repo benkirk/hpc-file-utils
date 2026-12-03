@@ -130,7 +130,7 @@ removes whole trees and refuses them. There are two kinds, and they behave diffe
 | `--mtime-older WHEN`, `--mtime-newer WHEN` (also `--atime-*`, `--ctime-*`) | its time is before (older) or after (newer) WHEN: an age, `N[smhdwy]` (a bare N is days, y = 365 days), or a local date, `YYYY-MM-DD[THH:MM[:SS]]`. Older and newer together give a window. | `-mtime +N`, `-newermt DATE` |
 | `--user U[,U...]`, `--group G[,G...]` (repeatable) | it is owned by one of them; each is a name, or else a numeric id | `-user`, `-group` |
 | `--min-size SIZE`, `--max-size SIZE` | its `st_size` is within the bounds | `-size +Nc`, `-size -Nc` |
-| `--type T[,T...]` | its type is one of `f d l p s b c` | `-type` |
+| `--type T[,T...]` | its type is one of `f d l p s b c`. The type is the entry's own (`lstat`): a symlink to a file is `l`, never `f` | `-type` |
 
 Different kinds AND together; the values of one kind OR together. Rank 0 resolves everything
 once (names to ids, ages and dates to absolute times, globs to one regex) and sends it with the
@@ -344,9 +344,13 @@ What to expect:
 
 - **Matching.** `--name` is tested on the name; the selecting filters are then tested on the
   matches' `stat`, ANDed with it. `--exclude` prunes before anything. The `--dirs` roots are
-  never tested (`-mindepth 1`). A root that is a symlink to a directory is walked, as
-  `rsync SRC/` does. With `--prune-matches`, a matching directory is pruned even when a
-  selecting filter keeps it off the list.
+  never tested (`-mindepth 1`). With `--prune-matches`, a matching directory is pruned even
+  when a selecting filter keeps it off the list.
+- **Symlinks are listed, never followed**, as `find` without `-L`. A root that is a symlink
+  to a directory is walked, as `rsync SRC/` does; a link below a root is an entry of type
+  `l`, whatever it points to, with the link's own size and times. So `--type f` leaves out
+  a file that is reached through a link: in a tree that publishes its files as links
+  (`v20200101/x.nc -> ../files/d20200101/x.nc`), list them with `--type f,l`.
 - **Lists.** Each worker writes `walkfind-r{rank}.list` in the working directory, one path per
   line as walked, with `\n`, `\t` and `\xNN` escapes for control characters and undecodable
   bytes. `--output FILE` joins them in rank order (through `FILE.tmp`, then a rename); FILE
@@ -384,13 +388,17 @@ the directories, deepest first, after it. **There is no undo.** Run it with `--d
 - Every target must be strictly below an allowed root after resolving symlinks; a root itself
   is refused.
 - A target that is a symlink, `/`, a target given twice, or one inside another is refused.
+  Only the target's own name is tested for being a link: a path that passes through a
+  symlinked directory higher up is resolved, and it is the resolved path that must be below
+  an allowed root (itself resolved) and that is walked.
 - Filters are refused: `walkrm` removes everything below its targets.
 
 During the walk:
 
 - **Symlinks are removed, never followed.** A directory is opened with `O_NOFOLLOW`, and an
   unlink batch reopens its directory and checks that it is the one scanned (`st_dev`,
-  `st_ino`) before unlinking by name relative to it.
+  `st_ino`) before unlinking by name relative to it. What a link points to stays: in a tree
+  that publishes its files as links, the directories holding the files must be targets too.
 - **No filesystem boundary is crossed.** A subdirectory on another device is an error and is
   left alone.
 - **Read-only directories** that the user owns are given `u+rwx` first; one owned by someone

@@ -17,7 +17,9 @@ class FindTool(Tool):
     name = 'walkfind'
     description = ('Walk directory trees in parallel (MPI) and list the entries that match, like find: '
                    '--name GLOB (and --prune-matches) tested on the name before any stat, the selecting '
-                   'filters on the matches, one list per rank or one --output file.')
+                   'filters on the matches, one list per rank or one --output file. Symlinks are listed, '
+                   'never followed: a --dirs root that is a symlink to a directory is walked, a link '
+                   'below it is an entry of type l whatever it points to.')
     examples = ("mpiexec -n 32 walkfind --dirs /glade/campaign/proj --name '*.nc' --mtime-older 5y --output old-nc.list",
                 'mpiexec -n 32 walkfind --dirs /glade/campaign/proj --name COLD_STORAGE --prune-matches --type d')
     batch_help = 'the names that match are stat\'ed and listed a batch at a time'

@@ -130,7 +130,9 @@ def add_filter_options(parser: argparse.ArgumentParser, tool=None) -> None:
         '--min-size': 'Only entries of at least SIZE bytes (st_size; e.g. 10MB, which is binary: 10 x 1024 x 1024)',
         '--max-size': 'Only entries of at most SIZE bytes (st_size)',
         '--type': 'Only entries of these types: f (regular file), d (directory), l (symlink), '
-                  'p (fifo), s (socket), b (block device), c (character device)',
+                  'p (fifo), s (socket), b (block device), c (character device). An entry\'s type '
+                  'is its own (lstat), as find without -L: a symlink to a file is l, never f, so '
+                  '--type f leaves symlinked files out and --type f,l keeps them',
     }
     for f in TIME_FIELDS:
         help[f'--{f}-older'] = f'Only entries whose {f} is before WHEN: {WHEN_HELP}'
