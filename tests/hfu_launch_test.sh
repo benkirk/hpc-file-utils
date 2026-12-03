@@ -8,11 +8,14 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-launch="$(dirname "${here}")/bin/hfu-launch"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
-mkdir -p "${tmp}/bin" "${tmp}/work"
+# A copy of the launcher in an install of its own: the checkout this test runs in may hold
+# an env per host (on GLADE it does), and the launcher then asks for NCAR_HOST.
+mkdir -p "${tmp}/bin" "${tmp}/work" "${tmp}/root/bin"
+cp "$(dirname "${here}")/bin/hfu-launch" "${tmp}/root/bin/hfu-launch"
+launch="${tmp}/root/bin/hfu-launch"
 # the stand-in mpiexec prints where it runs and its words, one per line, and exits ${STUB_STATUS}
 cat > "${tmp}/bin/mpiexec" <<'STUB'
 #!/bin/bash
