@@ -343,8 +343,28 @@ def test_update_needs_a_host(site):
 
 
 @needs_gmake
+def test_a_launcher_that_fails_keeps_the_build_from_being_linked(site):
+    """update's smoke test runs bin/hfu-launch --help where the commit has one; a commit
+    without one (an older REF) deploys as before, which every other test here shows."""
+    launcher = site["src"] / "bin" / "hfu-launch"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\nexit 3\n")
+    launcher.chmod(0o755)
+    bad = site["commit"]("a launcher that fails")
+    proc = site["make"]("derecho", "update", check=False)
+    assert proc.returncode != 0
+    assert _links(site["root"], "derecho") == (None, None)
+    assert not (site["root"] / bad / ".deployed-derecho").exists()
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    good = site["commit"]("a launcher that works")
+    site["make"]("derecho", "update")
+    assert _links(site["root"], "derecho") == (good, None)
+
+
+@needs_gmake
 def test_usage_names_this_hosts_current():
     out = subprocess.run([GMAKE, "-s", "-f", str(DEPLOY_MAKEFILE), "usage", "ROOT=/opt/x"],
                          capture_output=True, text=True, check=True).stdout
     assert "export HFU_ROOT=/opt/x/current-${NCAR_HOST}" in out
     assert "source ${HFU_ROOT}/etc/config_env.sh" in out
+    assert "${HFU_ROOT}/bin/hfu-launch walkstat --dirs" in out

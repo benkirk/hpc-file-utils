@@ -219,6 +219,8 @@ update:
 	  ( cd "$$sha" && env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" $(BUILD) conda-env )
 	  "$$sha/conda-env-$(HOST)/bin/python" -m compileall -q "$$sha/hpc_file_utils" "$$sha/sync" "$$sha/tools"
 	  for t in $(TOOLS); do "$$sha/conda-env-$(HOST)/bin/$$t" --help >/dev/null; done
+	  # the launcher, where the commit has one (an older REF does not)
+	  if [ -e "$$sha/bin/hfu-launch" ]; then "$$sha/bin/hfu-launch" --help >/dev/null; fi
 	  # open only what this update made: this host's env.  Not chmod -R of the checkout:
 	  # another host may be building its env there (the 2026-11-11 race), and the
 	  # checkout itself was made under umask 022.
@@ -289,6 +291,9 @@ usage:
 	# This host's install, for a shell or a job script (bash):
 	export HFU_ROOT=$(ROOT)/current-$${NCAR_HOST}
 	source $${HFU_ROOT}/etc/config_env.sh      # loads the host's modules, activates its env
+	# Or, with nothing sourced, in a PBS job: the launcher activates the env for the one
+	# command and picks this host's mpiexec and CPU binding ($${HFU_ROOT}/bin/hfu-launch --help).
+	$${HFU_ROOT}/bin/hfu-launch walkstat --dirs /some/tree
 	# The scan scripts (scans/*.sh) source $${HFU_ROOT}/etc/config_env.sh when HFU_ROOT is set.
 	# HFU_MPI must match the build's (the default, auto, is what update builds with).
 	EOF

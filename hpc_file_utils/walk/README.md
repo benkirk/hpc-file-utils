@@ -25,6 +25,10 @@ or use the shared install on GLADE ([deploy/README.md](../../deploy/README.md)):
 source etc/config_env.sh
 ```
 
+From a job script that uses the shared install, `${HFU_ROOT}/bin/hfu-launch <tool> ...` does
+both steps, with the `mpiexec` and the CPU binding that fit the host
+([deploy/README.md](../../deploy/README.md), "Using the install").
+
 Then run a tool under MPI. Rank 0 only coordinates, so `-n 32` is 31 walkers:
 
 ```bash

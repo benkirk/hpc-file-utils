@@ -77,6 +77,39 @@ source ${HFU_ROOT}/etc/config_env.sh       # loads this host's modules, activate
 mpiexec ... walkstat --dirs ...
 ```
 
+Or let the launcher do both, in a job script that sources nothing:
+
+```bash
+export HFU_ROOT=<install>/current-${NCAR_HOST}
+${HFU_ROOT}/bin/hfu-launch walkfind --dirs /some/tree --name '*.nc' --output nc.list
+```
+
+`bin/hfu-launch [--depth N | --bind none] [--np N] [--mpi WORDS] [--print] <tool> [arguments]`
+activates the install it belongs to for that one command, so the job's own modules and
+environment stay as they were, and runs the tool on every rank of the job, in the job's
+directory, ending with the launcher's exit status. It picks what fits the MPI the env was
+built with:
+
+| env | command |
+|---|---|
+| Derecho (cray-mpich, PALS) | `mpiexec --no-transfer --cpu-bind depth --depth N <tool> ...` |
+| Casper, a laptop (conda-forge Open MPI) | `mpiexec -x PATH --hostfile $PBS_NODEFILE <tool> ...` |
+
+- **`--depth N`** is the CPUs per rank. On Derecho the default is what the job has per rank
+  on a node, at most 4: 4 at 32 ranks a node, 2 at 64, 1 at 128
+  (the walk README, ["CPU binding"](../hpc_file_utils/walk/README.md#cpu-binding)). With Open
+  MPI nothing is bound unless `--depth` is given (`--map-by slot:PE=N --bind-to core`).
+  `--bind none` asks for no binding with either.
+- **`--np N`** runs N ranks, not all of the job's; **`--mpi WORDS`** adds launcher words
+  (split on blanks).
+- **`--print`** shows the command line and where the tool is, and runs nothing.
+- It needs `NCAR_HOST` (login shells and `#!/bin/bash -l` jobs have it), and on Derecho a PBS
+  job: cray-mpich launches nowhere else.
+- What it reports goes to stderr; stdout is the tool's.
+
+`sync/`'s `run_hfu` and the scan scripts still carry their own launch lines: they name an
+install by `hfu_root` or `HFU_ROOT`, which must hold the launcher before they can use it.
+
 The scan scripts (`scans/scan_dir_job_array.sh`, `all_cs.sh`, `test_scan_dir.sh`)
 already source `${HFU_ROOT}/etc/config_env.sh` when `HFU_ROOT` is set, so production
 scans move to the install by setting `HFU_ROOT` in their job environment.
