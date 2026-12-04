@@ -344,8 +344,10 @@ def test_update_needs_a_host(site):
 
 @needs_gmake
 def test_a_launcher_that_fails_keeps_the_build_from_being_linked(site):
-    """update's smoke test runs bin/hfu-launch --help where the commit has one; a commit
-    without one (an older REF) deploys as before, which every other test here shows."""
+    """update's smoke test runs bin/hfu-launch --print on a tool where the commit has one,
+    with the host and the MPI of the build and none of make's own variables (the launcher's
+    config_env.sh runs make); a commit without one (an older REF) deploys as before, which
+    every other test here shows."""
     launcher = site["src"] / "bin" / "hfu-launch"
     launcher.parent.mkdir()
     launcher.write_text("#!/bin/sh\nexit 3\n")
@@ -355,10 +357,13 @@ def test_a_launcher_that_fails_keeps_the_build_from_being_linked(site):
     assert proc.returncode != 0
     assert _links(site["root"], "derecho") == (None, None)
     assert not (site["root"] / bad / ".deployed-derecho").exists()
-    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.write_text('#!/bin/sh\n'
+                        'echo "$*|$NCAR_HOST|$HFU_MPI|${MAKEFLAGS-unset}|${MFLAGS-unset}|${MAKELEVEL-unset}"'
+                        ' > "$(dirname "$0")/../launcher.called"\n')
     good = site["commit"]("a launcher that works")
     site["make"]("derecho", "update")
     assert _links(site["root"], "derecho") == (good, None)
+    assert (site["root"] / good / "launcher.called").read_text() == "--print walkstat --dirs /|derecho|auto|unset|unset|unset\n"
 
 
 @needs_gmake

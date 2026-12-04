@@ -219,8 +219,12 @@ update:
 	  ( cd "$$sha" && env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" $(BUILD) conda-env )
 	  "$$sha/conda-env-$(HOST)/bin/python" -m compileall -q "$$sha/hpc_file_utils" "$$sha/sync" "$$sha/tools"
 	  for t in $(TOOLS); do "$$sha/conda-env-$(HOST)/bin/$$t" --help >/dev/null; done
-	  # the launcher, where the commit has one (an older REF does not)
-	  if [ -e "$$sha/bin/hfu-launch" ]; then "$$sha/bin/hfu-launch" --help >/dev/null; fi
+	  # the launcher, where the commit has one (an older REF does not).  --print, since --help
+	  # ends before it looks at its install: this makes it activate the env just built, as the
+	  # build did, and find a tool in it
+	  if [ -e "$$sha/bin/hfu-launch" ]; then
+	    env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" "$$sha/bin/hfu-launch" --print walkstat --dirs / >/dev/null
+	  fi
 	  # open only what this update made: this host's env.  Not chmod -R of the checkout:
 	  # another host may be building its env there (the 2026-11-11 race), and the
 	  # checkout itself was made under umask 022.

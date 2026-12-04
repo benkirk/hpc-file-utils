@@ -20,6 +20,8 @@
 # The launcher follows the MPI the env was built with (HFU_MPI, etc/config_env.sh):
 #   host   cray-mpich under PALS (derecho), inside a PBS job only:
 #            mpiexec --no-transfer --cpu-bind depth --depth N
+#          Refused on any other host: an env built there with HFU_MPI=host has another
+#          launcher, which these words are not for
 #   conda  conda-forge Open MPI (casper, laptops, CI):
 #            mpiexec -x PATH [--hostfile $PBS_NODEFILE] --bind-to none
 #          -x PATH because the env is active on this node only. Not bound, unless --depth
@@ -135,6 +137,9 @@ depth_default()
 
 case "${HFU_MPI_MODE:-conda}" in
     host)
+        # the words below are PALS's: the mode alone does not say whose launcher this is
+        [[ ${NCAR_HOST:-} == derecho ]] \
+            || die "this env uses the host MPI of '${NCAR_HOST:-a host NCAR_HOST does not name}', and the only host launcher hfu-launch knows is derecho's (cray-mpich under PALS): run its mpiexec yourself, or build the env with HFU_MPI=conda"
         [[ ${print} == yes || -n ${PBS_JOBID:-} ]] \
             || die "the host MPI (cray-mpich) launches only inside a PBS job: submit one, or qsub -I"
         launch=(mpiexec --no-transfer)

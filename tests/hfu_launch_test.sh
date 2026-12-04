@@ -84,7 +84,7 @@ refuse()
 
 pals="mpiexec --no-transfer"
 # NCPUS=1 is what a job on derecho has (the chunk's ompthreads): the depth must not come from it
-host=(STUB_MODE=host PBS_JOBID=1.x NCPUS=1 OMP_NUM_THREADS=1 HFU_LAUNCH_CORES=128)
+host=(STUB_MODE=host NCAR_HOST=derecho PBS_JOBID=1.x NCPUS=1 OMP_NUM_THREADS=1 HFU_LAUNCH_CORES=128)
 
 # cray-mpich under PALS: the depth follows the job's shape, at most 4
 check "host: 32 ranks a node"   "${pals} --cpu-bind depth --depth 4 ${tool} --dirs /x" -- "${host[@]}" "PBS_NODEFILE=$(nodefile 32 2)" -- walkfind --dirs /x
@@ -94,11 +94,15 @@ check "host: 8 ranks a node"    "${pals} --cpu-bind depth --depth 4 ${tool}"    
 check "host: --depth"           "${pals} --cpu-bind depth --depth 2 ${tool}"           -- "${host[@]}" "PBS_NODEFILE=$(nodefile 32 1)" -- --depth 2 walkfind
 check "host: --bind none"       "${pals} --cpu-bind none ${tool}"                      -- "${host[@]}" -- --bind none walkfind
 check "host: --np and --mpi"    "${pals} --cpu-bind depth --depth 1 -n 3 --line-buffer -l ${tool}" -- "${host[@]}" "PBS_NODEFILE=$(nodefile 128 1)" -- --np 3 --mpi "--line-buffer -l" walkfind
-check "host: --print outside a job" "${pals} --cpu-bind depth --depth 3 ${tool}"       -- STUB_MODE=host -- --depth 3 walkfind
+check "host: --print outside a job" "${pals} --cpu-bind depth --depth 3 ${tool}"       -- STUB_MODE=host NCAR_HOST=derecho -- --depth 3 walkfind
+
+# the host MPI anywhere else has another launcher: PALS's words are not handed to it
+refuse "host: not on casper"     "the only host launcher hfu-launch knows is derecho's" -- STUB_MODE=host NCAR_HOST=casper PBS_JOBID=1.x -- --print walkfind
+refuse "host: not on a host without a name" "a host NCAR_HOST does not name"            -- STUB_MODE=host PBS_JOBID=1.x -- walkfind
 
 # without HFU_LAUNCH_CORES the cores are counted here: whatever this machine has, a depth
 # from 1 to 4 comes out, and one rank a node with OMP_NUM_THREADS=1 is never held to 1 by it
-got="$(cd "${tmp}/work" && env -u NCAR_HOST -u HFU_LAUNCH_CORES STUB_MODE=host OMP_NUM_THREADS=1 NCPUS=1 \
+got="$(cd "${tmp}/work" && env -u HFU_LAUNCH_CORES NCAR_HOST=derecho STUB_MODE=host OMP_NUM_THREADS=1 NCPUS=1 \
        "PBS_NODEFILE=$(nodefile 1 1)" bash "${launch}" --print walkfind 2>/dev/null)"
 cores="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
 if [[ ${got} =~ ^"${pals} --cpu-bind depth --depth "([1-4])" " ]] && { (( cores < 4 )) || [[ ${BASH_REMATCH[1]} -ge 2 ]]; }; then
@@ -117,7 +121,7 @@ check "conda: --np and --mpi"   "mpiexec -x PATH --bind-to none -n 3 --oversubsc
 check "the tool's own options are its own" "mpiexec -x PATH --bind-to none ${tool} --print --depth 9 -h" -- STUB_MODE=conda -- walkfind --print --depth 9 -h
 
 # refusals: exit 2 and nothing launched
-refuse "host: outside a PBS job"  "only inside a PBS job"      -- STUB_MODE=host  -- walkfind
+refuse "host: outside a PBS job"  "only inside a PBS job"      -- STUB_MODE=host NCAR_HOST=derecho -- walkfind
 refuse "no tool"                  "which tool?"                -- STUB_MODE=conda --
 refuse "not a tool of the env"    "no walknothing in"          -- STUB_MODE=conda -- walknothing
 refuse "a path is not a tool"     "is not the name of a tool"  -- STUB_MODE=conda -- /bin/ls

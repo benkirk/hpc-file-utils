@@ -106,7 +106,8 @@ built with:
   (split on blanks).
 - **`--print`** shows the command line and where the tool is, and runs nothing.
 - It needs `NCAR_HOST` (login shells and `#!/bin/bash -l` jobs have it), and on Derecho a PBS
-  job: cray-mpich launches nowhere else.
+  job: cray-mpich launches nowhere else. An env built with `HFU_MPI=host` on any other host
+  is refused: the launcher knows Derecho's host launcher only.
 - What it reports goes to stderr; stdout is the tool's.
 
 `sync/`'s `run_hfu` and the scan scripts still carry their own launch lines: they name an
