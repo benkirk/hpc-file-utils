@@ -116,12 +116,13 @@ built with:
   Derecho's, and each MPI's launch words are its own.
 - What it reports goes to stderr; stdout is the tool's.
 
-`sync/`'s `run_hfu` and the scan scripts still carry their own launch lines: they name an
-install by `hfu_root` or `HFU_ROOT`, which must hold the launcher before they can use it.
-
-The scan scripts (`scans/scan_dir_job_array.sh`, `all_cs.sh`, `test_scan_dir.sh`)
-already source `${HFU_ROOT}/etc/config_env.sh` when `HFU_ROOT` is set, so production
-scans move to the install by setting `HFU_ROOT` in their job environment.
+`sync/`'s jobs (`run_hfu` in `sync/pairs.sh`) and the scan scripts launch this way:
+`${hfu_root}/bin/hfu-launch`, and `${HFU_ROOT:-..}/bin/hfu-launch` in the scans
+(`scans/scan_dir_job_array.sh`, `all_cs.sh`, `test_scan_dir.sh`), so an install they name
+must hold the launcher (#53 or later). The scans use the checkout they are in unless
+`HFU_ROOT` is set, so production scans move to the install by setting `HFU_ROOT` in their
+job environment. They keep `--depth 2` on their launch lines: the default at 32 ranks a
+node would be 4.
 
 **`HFU_MPI` must match the build.** `config_env.sh` finds the env by a hash that covers
 `HFU_MPI`. update builds with `HFU_MPI=auto`, as `config_env.sh` defaults to: host MPI
