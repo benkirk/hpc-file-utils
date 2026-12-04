@@ -89,12 +89,14 @@ hfu_host()
 # walkfind from the shared install whatever the copier. called by copier_load.
 #   hfu_root: the hpc-file-utils install [/glade/u/apps/opt/hpc-file-utils/current-<host>]
 #   hfu_bind: mpiexec CPU binding for walkfind (and the dest preflight and delete)
-#             [derecho: --cpu-bind depth --depth 4; casper: none]
+#             [derecho: --cpu-bind depth --depth 4; casper: --bind-to none]
+# casper: conda-forge Open MPI given no binding words held each rank to one CPU in a job
+# (measured for #53), so the default asks for none, as walksync_bind's does
 hfu_load()
 {
     local host default_bind
     host="$(hfu_host)"
-    [[ ${host} == derecho ]] && default_bind="--cpu-bind depth --depth 4" || default_bind=""
+    [[ ${host} == derecho ]] && default_bind="--cpu-bind depth --depth 4" || default_bind="--bind-to none"
     hfu_root="$(setting hfu_root "/glade/u/apps/opt/hpc-file-utils/current-${host}")"
     hfu_bind="$(setting hfu_bind "${default_bind}")"
     [[ ${hfu_root} =~ ^/[-A-Za-z0-9_./]+$ ]] \
@@ -130,8 +132,8 @@ copier_load()
     # (for the job script; walksync_bind is also read below, through ${!k})
     # shellcheck disable=SC2034
     walksync_opts="$(setting walksync_opts "--rsyncs 8")"
-    # each rank's rsyncs need CPUs beyond its own: derecho (PALS) gives each rank 4,
-    # casper (conda-forge Open MPI) does not bind at all
+    # each rank's rsyncs need CPUs beyond its own: derecho (PALS) gives each rank 4; casper
+    # (conda-forge Open MPI) binds none, which must be asked for: left alone it gives one each
     local default_bind="--cpu-bind depth --depth 4"
     [[ $(hfu_host) == casper ]] && default_bind="--bind-to none"
     # shellcheck disable=SC2034

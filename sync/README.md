@@ -72,7 +72,7 @@ Tunables, per pair or global:
 | `walksync_opts` | `--rsyncs 8` | more walksync options, split on blanks (no quotes or globs) |
 | `walksync_bind` | Derecho `--cpu-bind depth --depth 4`, Casper `--bind-to none` | walksync's `mpiexec` CPU binding |
 | `hfu_root` | `/glade/u/apps/opt/hpc-file-utils/current-<host>` | the install walkfind (every pair) and walksync run from |
-| `hfu_bind` | Derecho `--cpu-bind depth --depth 4`, Casper none | walkfind's `mpiexec` CPU binding |
+| `hfu_bind` | Derecho `--cpu-bind depth --depth 4`, Casper `--bind-to none` | walkfind's `mpiexec` CPU binding |
 | `walksync_inplace` | `auto` | rsync `--inplace` for walksync's copies: `auto` = only into a dest empty at job start, `yes`, `no` |
 
 Safety checks on every pair: src and dest absolute and normalized, different, not nested

@@ -147,9 +147,9 @@ printf '%s\n' "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" "walksync_bind: 
 expect_eq "dsync pair: walksync keys ignored, hfu keys defaulted" \
           "$(in_pairs ok.conf 'pair_load X && echo "${copier} [${walksync_bind}] [${hfu_root}] [${hfu_bind}]"')" \
           "dsync [] [/glade/u/apps/opt/hpc-file-utils/current-derecho] [--cpu-bind depth --depth 4]"
-expect_eq "casper: its own install, no binding" \
+expect_eq "casper: its own install, binding asked to be none" \
           "$(NCAR_HOST=casper in_pairs ok.conf 'pair_load X && echo "[${hfu_root}] [${hfu_bind}]"')" \
-          "[/glade/u/apps/opt/hpc-file-utils/current-casper] []"
+          "[/glade/u/apps/opt/hpc-file-utils/current-casper] [--bind-to none]"
 printf '%s\n' "casper.hfu_bind: --bind-to core" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf bind.conf
 expect_eq "a host-specific hfu_bind" "$(NCAR_HOST=casper in_pairs bind.conf 'pair_load X && echo "[${hfu_bind}]"')" "[--bind-to core]"
 
