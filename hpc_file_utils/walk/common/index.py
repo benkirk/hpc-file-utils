@@ -110,6 +110,26 @@ def rank_index_name(prefix, rank):
     return PREFIXED_RANK_INDEX.format(prefix, rank) if prefix else RANK_INDEX.format(rank)
 
 
+def replace_rank_indexes(parser, prefix):
+    """--index, in Tool.check(): what to do about the index files an earlier run left under
+    this run's names (index[-<prefix>]-r{rank}.tsv, plain or .gz; common/rankfile.py). One
+    that lists a walk (walkstat's, walkfind's) or what a dry run would do is removed. One
+    that records what a run copied or removed, or that cannot be read, refuses this run."""
+    from hpc_file_utils.walk.common.rankfile import clear, earlier
+    names = earlier(rank_index_name(prefix, 0), gz=True)
+    for name in names:
+        try:
+            with open_index(name) as f:
+                header = read_header(f.readline())
+            derived = header.tool in ('walkstat', 'walkfind') or header.fields.get('dry-run') == 'yes'
+        except (OSError, ValueError, StopIteration, EOFError):
+            derived = False
+        if not derived:
+            parser.error(f'--index would write over a record an earlier run left here ({name}): '
+                         'give --summary-prefix a name of its own, or move the file')
+    clear(names)
+
+
 class IndexStat(NamedTuple):
     """What a record needs of an lstat, named as os.stat_result's fields: small to carry in
     a batch that a share may pickle to another rank (walksync's copy batches)."""

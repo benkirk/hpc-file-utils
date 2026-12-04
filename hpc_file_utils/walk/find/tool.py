@@ -1,15 +1,14 @@
 """walkfind: list the entries that match, like find, in parallel (common/tool.py)."""
 
-import glob
 import os
 import shlex
 
 from hpc_file_utils.walk.common.filters import globs_to_regex
-from hpc_file_utils.walk.common.index import add_index_argument
+from hpc_file_utils.walk.common.index import add_index_argument, replace_rank_indexes
+from hpc_file_utils.walk.common.rankfile import clear, earlier
 from hpc_file_utils.walk.common.tool import Tool
 
 LIST_FILE = 'walkfind-r{:03d}.list'     # each worker's list, in the working directory
-LIST_GLOB = 'walkfind-r[0-9][0-9][0-9]*.list'
 
 
 def present(names, written):
@@ -45,7 +44,8 @@ class FindTool(Tool):
     def check(self, parser, args):
         """--name as one regex (filters.globs_to_regex(), as --exclude); --output's directory
         must exist. A run's lists replace an earlier run's: this removes walkfind-r*.list
-        from the working directory, so a rank that matches nothing leaves no stale list."""
+        from the working directory, so a rank that matches nothing leaves no stale list, and
+        with --index the same for an earlier listing's index (common/rankfile.py)."""
         args.name_regex = None
         if args.name:
             try:
@@ -58,8 +58,9 @@ class FindTool(Tool):
             args.output = os.path.abspath(args.output)
             if not os.path.isdir(os.path.dirname(args.output)):
                 raise FileNotFoundError(f'--output: no such directory: {os.path.dirname(args.output)}')
-        for stale in glob.glob(LIST_GLOB):
-            os.unlink(stale)
+        clear(earlier(LIST_FILE.format(0)))
+        if args.index:
+            replace_rank_indexes(parser, args.summary_prefix)
 
     def banner(self, args):
         what = ' '.join(f'--name {shlex.quote(g)}' for g in args.name or []) or 'every entry'

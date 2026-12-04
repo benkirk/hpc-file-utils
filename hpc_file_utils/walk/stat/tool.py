@@ -1,6 +1,6 @@
 """walkstat: the walk's accounting, its summary and userlists (common/tool.py)."""
 
-from hpc_file_utils.walk.common.index import add_index_argument
+from hpc_file_utils.walk.common.index import add_index_argument, replace_rank_indexes
 from hpc_file_utils.walk.common.tool import Tool
 
 
@@ -20,6 +20,8 @@ class StatTool(Tool):
     def check(self, parser, args):
         if args.stat_threads < 0:
             parser.error('--stat-threads must be at least 0')
+        if args.index:
+            replace_rank_indexes(parser, args.summary_prefix)
 
     def report(self, manager, stats):
         """The summary, the userlists and, if asked for, the spreadsheet."""

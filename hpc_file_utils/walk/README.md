@@ -54,8 +54,18 @@ mpiexec -n 32 walkrm --allowed-root /glade/derecho/scratch/$USER --dirs /glade/d
 
 Things to know before a first real run:
 
-- **Outputs go to the working directory**, and a new run overwrites an earlier run's files of
-  the same name. Give each run its own directory.
+- **Outputs go to the working directory. Give each run its own directory.** A run in a
+  directory an earlier run used first settles that run's per-rank files, since a rank with
+  nothing to write opens no file and a glob would read the old one with the new:
+  - what a run makes again is removed, and stderr says so: `walkfind`'s lists, the dry-run
+    lists of `walksync` and `walkrm`, `walkrm`'s skipped lists, and with `--index` an index
+    that `walkstat`, `walkfind` or a dry run wrote;
+  - what records work that was done refuses the run (exit 2), and is never removed: an
+    index of what `walksync` copied or `walkrm` removed, an index file that cannot be read,
+    and for `walktar` any `output-r*.tar`. Move it, or for an index give `--summary-prefix`
+    a name of its own.
+
+  The summary, the userlists and a `--summary-json` are written whole by every run.
 - **Every tool has `--help`**, which lists exactly the options that tool uses.
 - **Try `--dry-run` first** with `walksync` and `walkrm`.
 - **On Derecho, pass `--cpu-bind depth --depth 2`** (or 4) to `mpiexec`; see [CPU binding](#cpu-binding).
@@ -208,6 +218,7 @@ Archives the trees into tar files in the working directory, many at once.
 - `output-r{rank}-dirs.tar`: every directory `rank` walked, the roots included, with its mode,
   owner and times.
 - With `--index`, `<tar>.idx` beside each tar. See [Indexes](#indexes).
+- A run writes over no tar: where an earlier run's `output-r*.tar` are, it is refused.
 - A `--> Wrote F files, S (B bytes) in A archives` line, then `walkstat`'s summary of what
   was archived.
 
@@ -365,7 +376,7 @@ What to expect:
   bytes. `--output FILE` joins them in rank order (through `FILE.tmp`, then a rename); FILE
   exists, empty, when nothing matched. The order is the walk's: sort it if it matters.
 - **A run first removes `walkfind-r*.list` from the working directory**, so a rank that matches
-  nothing leaves no stale list.
+  nothing leaves no stale list; with `--index`, the same for an earlier listing's index files.
 - **Summary.** The first line is the one scripts read:
 
   ```
@@ -542,11 +553,11 @@ mpiexec -n 32 walkrm --allowed-root ROOT --files-from purge.tsv --atime-older $c
                      --index=gz --summary-prefix would-remove --dry-run   # then: --summary-prefix removed, no --dry-run
 ```
 
-**Take the index files from the JSON, not from a glob.** A rank that listed nothing writes no
-file, so `index-r*.tsv.gz` also matches what an earlier run left under those names, and
-every record of that earlier listing that still passes the rechecks is removed with today's.
-The JSON's `index` field names the files this run wrote and no others. A working directory
-of its own for each listing does the same.
+**Take the index files from the JSON, not from a glob.** The JSON's `index` field names the
+files this run wrote and no others. `walkfind` removes an earlier listing's index files of
+the same names before it starts, so a glob in a reused directory now finds this run's only;
+it still finds whatever else was put there under those names since (a copy, another prefix's
+`index-*-r*.tsv.gz` under a wider glob), and every record that passes the rechecks is removed.
 
 ## Exit status
 
@@ -616,8 +627,7 @@ count for each reason that occurred), `skipped_lists` and `index`; `removed` hol
 `files`, `bytes` and `directories` (the emptied ones), and `vanished` is the listed entries
 that were gone. The other three tools write the common
 fields only, for now. File names are absolute paths, and only of files this run wrote: a
-rank with nothing to write opens no file, so an earlier run's can still be lying in the
-directory under the same name.
+rank with nothing to write opens no file.
 
 How to read it:
 
