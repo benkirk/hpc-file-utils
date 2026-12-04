@@ -64,7 +64,10 @@ authority.
   change to the Manager, the worker loop or the protocol needs `make test-pbs` and the race test
   (`HFU_RACE_RUNS` sets its runs).
 - **Destructive paths.** `walkrm` keeps its guard rails, `walksync` never deletes, `walktar`
-  leaves atimes as it found them, and a dry run writes nothing but its list.
+  leaves atimes as it found them, and a dry run writes nothing but its list (and index).
+  In its working directory a run removes only what an earlier run left that it makes again
+  (lists, a dry run's files, a walk's index); an earlier run's records (tars, the index of
+  what was copied or removed) refuse it instead (`common/rankfile.py`).
 - **Do not modernize the hot loops:** `str` paths and `os.scandir`, cached locals, the
   `is None` fast paths, `NamedTuple` entries. A speed claim comes with a measurement, repeated.
 - `common/` imports no tool; mpi4py is imported when called; `humanfriendly` is the only
