@@ -82,17 +82,22 @@ def test_one_batch_per_directory_tree_without_limits(walk, big_dir_tree, tmp_pat
 RANK_ROW_RE = re.compile(r"^\s+(\d+)\s+\S+\s+[\d,]+\s+([\d,]+)\s", re.M)
 
 
-def test_walkstat_stats_a_big_directory_on_every_rank(walk, big_dir_tree, tmp_path):
+def test_walkstat_stats_a_big_directory_on_every_rank(walk, wide_tree, tmp_path):
     """walkstat's stat batches: the big directory's stats are spread over the ranks too,
-    and nothing is written."""
-    r = walk.run("walkstat", [big_dir_tree], cwd=tmp_path, nranks=4, args=["--batch-files", "10", "--verbose"])
-    assert r.ok, r.report()
-    assert r.total_count() == NFILES + 3 + 4, r.report()       # files, and big, a, a/b, c
-    # local stats take microseconds, so how many ranks take part depends on timing: at
-    # least the scanning rank and one that took a shared batch
-    files = {int(rank): int(n.replace(",", "")) for rank, n in RANK_ROW_RE.findall(r.stdout)}
-    assert sorted(files) == [1, 2, 3], f"{files}\n{r.report()}"
-    assert sum(1 for n in files.values() if n) >= 2, f"{files}\n{r.report()}"
-    (shared,) = r.ints(r"--> Batches: ([\d,]+) received in share replies")
-    assert shared > 0, r.report()
-    assert " | wrote " not in r.stdout
+    and nothing is written. The wide tree, 22,000 entries in one directory: big_dir_tree's
+    400 files were stat'ed by the scanning rank before another rank was scheduled, one run
+    in five on a loaded machine."""
+    for cwd in walk.sharing_tries(tmp_path):
+        r = walk.run("walkstat", [wide_tree.root], cwd=cwd, nranks=4, args=["--batch-files", "10", "--verbose"])
+        assert r.ok, r.report()
+        assert r.total_count() == wide_tree.nitems, r.report()
+        files = {int(rank): int(n.replace(",", "")) for rank, n in RANK_ROW_RE.findall(r.stdout)}
+        assert sorted(files) == [1, 2, 3], f"{files}\n{r.report()}"
+        assert " | wrote " not in r.stdout
+        # local stats take microseconds, so how many ranks take part depends on timing: at
+        # least the scanning rank and one that took a shared batch, in one run of the tries
+        (shared,) = r.ints(r"--> Batches: ([\d,]+) received in share replies", missing=(0,))    # no line when none moved
+        if shared > 0 and sum(1 for n in files.values() if n) >= 2:
+            break
+    else:
+        pytest.fail(f"no batch moved between ranks in any try: {files}\n{r.report()}")
