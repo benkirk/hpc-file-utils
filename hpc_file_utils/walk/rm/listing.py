@@ -2,10 +2,11 @@
 
 The list names entries to remove, one by one. Three forms, told apart line by line:
 
-  /abs/path            a path, with the index's escapes (index.decode_path(): \\\\ \\n \\t \\r
-                       \\xNN). walkfind's lists read this way unless a name holds a
-                       backslash, which they do not escape: for those use --print0 there
-                       and --from0 here.
+  /abs/path            a path, as written. One that holds a backslash refuses the run: it
+                       cannot be told whether the list escaped it (walkfind's lists write
+                       a control character as \\n or \\xNN and leave a backslash as it is),
+                       so either reading names another file for some name. Those names go
+                       through --print0 there and --from0 here, or through the index.
   E<TAB>...<TAB>path   an hfu-index v1 record, as walkfind --index writes it. What it
                        recorded (inode, size, mtime, atime) travels with the name, and the
                        entry is removed only if it is still that file, unread since. 'P'
@@ -14,11 +15,11 @@ The list names entries to remove, one by one. Three forms, told apart line by li
 
 Everything here is lexical: a path must be absolute and already normal (no '.', '..', '//'
 or trailing '/'), and below an --allowed-root, as that root was given or as it resolves.
-One line that is not refuses the whole run, and so does a NUL in a path or a line that
-ends with a carriage return. An entry named twice counts once, with the stricter of what
-its lines say (_stricter()). The filesystem checks (no symlink below the
-root, one filesystem, still the file that was listed) are the workers', per directory and
-per name (rm/worker.py).
+One line that is not refuses the whole run, and so does a NUL in a path, a backslash in
+a plain line, or a line that ends with a carriage return. An entry named twice counts
+once, with the stricter of what its lines say (_stricter()). The filesystem checks (no
+symlink below the root, one filesystem, still the file that was listed) are the workers',
+per directory and per name (rm/worker.py).
 
 read_list() returns the batches the Manager is seeded with: ListBatch, each ListGroups of
 one directory's names, about --batch-files names a batch, so a directory of a million
@@ -123,9 +124,14 @@ def entries(name, from0=False):
                 continue
             if line.endswith('\r'):
                 raise ListError(f'{where}: the line ends with a carriage return (CRLF line ends?); '
-                                'a name that ends with one is written \\r')
+                                'a name that ends with one goes in a --from0 list or an index record')
             if line.startswith('/'):
-                yield decode_path(line), None, where
+                if '\\' in line:
+                    raise ListError(f'{where}: a backslash in a path line, which may be the name\'s own or an '
+                                    'escape, and the two name different files: list such names '
+                                    'NUL-terminated (walkfind --print0, then --from0 here) or give the '
+                                    'index (walkfind --index)')
+                yield line, None, where
             elif line.startswith('#'):
                 if line.startswith(HEADER):
                     columns = _columns(line)

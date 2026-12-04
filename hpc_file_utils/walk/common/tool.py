@@ -24,7 +24,7 @@ class Tool:
     reports = True           # writes walkstat's summary, userlists and --spreadsheet
     reports_help = 'The summary and the userlists, written in the working directory.'
     indexes = True           # has --index
-    selects = 'counted'      # what the selecting filters decide; None: the tool takes no filters
+    selects = 'counted'      # what the selecting filters decide, for --help
     prunes = True            # takes --exclude; False: refused, and out of --help (walkrm)
     filters_help = None      # the filter group's text in --help, when the usual one does not fit
     errors_exit = None       # the exit status when anything failed: None for 0, or 2 with

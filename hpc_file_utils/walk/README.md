@@ -452,9 +452,11 @@ then remove what is still as listed.
 
 **The list**, three forms, told apart line by line:
 
-- **A path per line**, absolute, as `walkfind` lists them, with the index's escapes (`\\`,
-  `\n`, `\t`, `\r`, `\xNN`). `walkfind`'s lists escape control characters but not a
-  backslash: for names that may hold one, use `--print0` there and `--from0` here, or the index.
+- **A path per line**, absolute, as `walkfind` lists them, read as written. **A line that
+  holds a backslash refuses the run.** `walkfind`'s lists, `find`'s and a dry run's write a
+  control character as an escape (`\n`, `\xNN`) and leave a name's own backslash as it is, so
+  such a line names one file read one way and another read the other way, and both can exist.
+  Names like that go through `--print0` there and `--from0` here, or through the index.
 - **hfu-index v1 records**, as `walkfind --index` writes them: the `E` lines are the entries,
   `P` and `#` lines are skipped, and a header's `columns=` is honored. Records without their
   header (after `sort | head`) are read by position. **An index record is removed only if it
@@ -527,11 +529,19 @@ The purge, whole:
 
 ```bash
 cutoff=2024-12-01
-mpiexec -n 32 walkfind --dirs ROOT --type f --atime-older $cutoff --mtime-older $cutoff --index=gz
-zcat index-r*.tsv.gz | grep '^E' | sort -t$'\t' -k10,10n | head -n 50000 > purge.tsv   # oldest atime first
+mpiexec -n 32 walkfind --dirs ROOT --type f --atime-older $cutoff --mtime-older $cutoff --index=gz \
+                       --summary-json listed.json
+python3 -c 'import json; print("\0".join(json.load(open("listed.json"))["index"]), end="")' | xargs -0 zcat \
+    | grep '^E' | sort -t$'\t' -k10,10n | head -n 50000 > purge.tsv                     # oldest atime first
 mpiexec -n 32 walkrm --allowed-root ROOT --files-from purge.tsv --atime-older $cutoff --mtime-older $cutoff \
                      --index=gz --summary-prefix would-remove --dry-run   # then: --summary-prefix removed, no --dry-run
 ```
+
+**Take the index files from the JSON, not from a glob.** A rank that listed nothing writes no
+file, so `index-r*.tsv.gz` also matches what an earlier run left under those names, and
+every record of that earlier listing that still passes the rechecks is removed with today's.
+The JSON's `index` field names the files this run wrote and no others. A working directory
+of its own for each listing does the same.
 
 ## Exit status
 
@@ -780,7 +790,7 @@ A tool whose work no walk finds puts it in the Manager's queue in `Tool.seed()`,
 `walkrm --files-from` does with its list.
 
 `common/` imports no tool. A tool says what it is through its `Tool` attributes (`reports`,
-`indexes`, `selects`, `batches_bytes`, `errors_exit`, `verb`), and `parse_options()` gives it
+`indexes`, `selects`, `prunes`, `filters_help`, `batches_bytes`, `errors_exit`, `verb`), and `parse_options()` gives it
 only the option groups those call for; the options still carry every name, at its default.
 The scan of a directory is each tool's own (`process_directory()`), built on
 `BaseWorker.entries()`, which does what the scans share: the `scandir`, `--exclude`, and the

@@ -11,8 +11,10 @@ Two kinds, which behave differently:
                                  on every entry, directories included. They decide what is
                                  counted (walkstat), archived (walktar), copied (walksync)
                                  or listed (walkfind), never what is descended: a
-                                 directory that fails can hold entries that pass. walkrm
-                                 removes whole trees and refuses every filter.
+                                 directory that fails can hold entries that pass. For
+                                 walkrm --files-from they are the last check on each
+                                 listed entry before its unlink; a walkrm of whole
+                                 trees refuses every filter (RmTool.check()).
 
 Kinds AND together; the values of one repeatable kind (--user a,b --user c) OR together.
 
@@ -110,14 +112,10 @@ class Filters:
 
 def add_filter_options(parser: argparse.ArgumentParser, tool=None) -> None:
     """The filter options. tool (a Tool) says what its selecting filters decide, for the
-    help. A tool that takes no filters (walkrm) still parses them, out of its --help, so
-    that it can refuse them in its own words (RmTool.check()) rather than argparse's
+    help. A tool that does not prune (walkrm) still parses --exclude, out of its --help, so
+    that it can refuse it in its own words (RmTool.check()) rather than argparse's
     'unrecognized arguments'."""
     selects = getattr(tool, 'selects', 'counted')
-    if selects is None:
-        for flag, options in filter_flags():
-            parser.add_argument(flag, help=argparse.SUPPRESS, **options)
-        return
     g = parser.add_argument_group('filters', getattr(tool, 'filters_help', None) or
                                   'Like find\'s tests; different kinds AND together. '
                                   f'--exclude prunes (never stat\'ed or descended); the others select what is '

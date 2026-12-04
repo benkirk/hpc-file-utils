@@ -864,6 +864,10 @@ tree mode is unchanged, and so is everything it prints.
   level by level, like the rmdir pass. Two ranks can have removed names from one directory,
   so rank 0 gathers each level and shares it out, each directory to one rank: tried once,
   counted once. On macOS two concurrent `rmdir`s of one directory both reported success.
+- **A backslash in a path line refuses the run.** `walkfind`'s lists write a control
+  character as an escape and leave a name's own backslash alone, so a line holding one names
+  two different files, and a review removed the unlisted one of a pair that way. Plain lines
+  are read as written; such names go through `--from0` or the index.
 - **Records are not written over.** `--index` refuses the run where a file of one of its
   names is: it may be an earlier removal's record, or the `walkfind` index the run was given
   as its list. Only the skipped lists of an earlier run are replaced.

@@ -33,12 +33,11 @@ def test_paths_and_records_are_told_apart_line_by_line(tmp_path):
     listed = tmp_path / "l.txt"
     listed.write_text("/r/a/plain\n"
                       "\n"
-                      "/r/a/new\\nline\\\\x\n"
                       "# hfu-index v1\ttool=walkfind\tcolumns=rec,type,size,alloc,mode,uid,gid,nlink,ino,atime,mtime,ctime,path\troot=/r\n"
                       + _record("/r", rec="P", kind="d") + _record("/r/b/rec", ino=9, size=5)
                       + "# any other comment\n")
     got = [(p, e) for p, e, _ in entries(str(listed))]
-    assert got == [("/r/a/plain", None), ("/r/a/new\nline\\x", None), ("/r/b/rec", Expect(9, 5, 1600000000, 1700000000))]
+    assert got == [("/r/a/plain", None), ("/r/b/rec", Expect(9, 5, 1600000000, 1700000000))]
 
 
 def test_records_without_a_header_go_by_position_and_gzip_is_read(tmp_path):
@@ -69,6 +68,8 @@ def test_from0_takes_raw_names(tmp_path):
     ("# hfu-index v2\tcolumns=rec,path\n", "not an hfu-index v1 header"),
     ("# hfu-index v1\tcolumns=rec,path\nE\t/r/f\n", "an index without the columns"),
     ("/r/a\r\n/r/b\r\n", "the line ends with a carriage return"),
+    ("/r/a\n/r/new\\nline\n", "a backslash in a path line"),
+    ("/r/dbl\\\\b\n", "a backslash in a path line"),
 ])
 def test_a_line_that_is_neither_refuses_the_list(tmp_path, text, message):
     listed = tmp_path / "l.txt"
@@ -421,6 +422,29 @@ def test_the_root_may_be_named_through_a_link_and_from0_takes_any_name(walk, tmp
     assert r.ints(LIST_RE)[:2] == (6, 6)
     assert [p for p in _everything(root) if p.endswith(".nc")] == ["keep/k.nc"]
     assert f"Allowed roots: {os.path.realpath(root)}" in r.stdout
+
+
+@pytest.mark.mpi
+def test_a_name_with_a_backslash_is_never_read_as_its_sibling(walk, tmp_path):
+    """walkfind's list leaves a backslash as it is: read with the index's escapes, the line
+    for 'dbl\\\\b' named its sibling 'dbl\\b', which went in its place. The list is refused and
+    nothing goes; the same names NUL-terminated remove exactly what was listed."""
+    root = tmp_path / "root"
+    (root / "d").mkdir(parents=True)
+    for name in ("dbl\\\\b", "dbl\\b", "a\\x41", "aA", "plain"):
+        (root / "d" / name).write_bytes(b"x")
+    found = tmp_path / "find" / "found.list"
+    r = walk.run("walkfind", [root], cwd=tmp_path / "find", args=["--type", "f", "--name", "dbl??b", "--name", "a?x41", "--output", found])
+    assert r.ok and sorted(found.read_text().splitlines()) == [f"{root}/d/a\\x41", f"{root}/d/dbl\\\\b"], r.report()
+    r = walk.run("walkrm", [], cwd=tmp_path / "rm", args=["--allowed-root", root, "--files-from", found])
+    assert not r.timed_out and walk.exit_status_matches(r.returncode, 2), r.report()
+    assert f"{found}:1: a backslash in a path line" in r.stderr and "--from0" in r.stderr
+    assert sorted(os.listdir(root / "d")) == ["aA", "a\\x41", "dbl\\\\b", "dbl\\b", "plain"]
+    raw = tmp_path / "one.0"
+    raw.write_bytes(os.fsencode(f"{root}/d/dbl\\\\b") + b"\0" + os.fsencode(f"{root}/d/a\\x41") + b"\0")
+    r = walk.run("walkrm", [], cwd=tmp_path / "rm0", args=["--allowed-root", root, "--files-from", raw, "--from0"])
+    assert r.ok and r.ints(LIST_RE)[:2] == (2, 2), r.report()
+    assert sorted(os.listdir(root / "d")) == ["aA", "dbl\\b", "plain"]
 
 
 @pytest.mark.mpi
