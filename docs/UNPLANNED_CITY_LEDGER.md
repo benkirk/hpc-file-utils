@@ -158,3 +158,13 @@ the PR); tried and dropped (with numbers); open.
   that are both at 1); `test-helpers` 14 to 16 (`walkfind`, `walkrm`: S6); `shell-funcs` 11 to
   12 (`usage` and `refuse` arrived with `bin/hfu-launch` and its test); `env-vars` 6 to 7 names with 3 to 5
   by design (the launcher's two hooks). `shell-dup` fell, 4 to 3.
+- **2026-12-03, S2 and S3 done** (the PR that carries this line): `sync/pairs.sh`'s `run_hfu`
+  and the three `scans/` scripts launch through `bin/hfu-launch`. `hfu_bind` and
+  `walksync_bind` now hold the launcher's terms, CPUs per rank or `none` (Derecho `4`, Casper
+  `none`; `mpiexec`'s own words are refused when a pair loads), which settles S3: walkfind on
+  Casper no longer runs one CPU a rank. The scans keep `--depth 2`; `peak_memusage` is the
+  launcher's tool and `walkstat` its argument. Run before and after on both hosts (the sync
+  array, the dest preflight and a dry-run `delete_dest` on scratch pairs; `test_scan_dir.sh`
+  on Derecho): the `-->` result lines, the scan summary and the userlists matched, times
+  aside. Seen and left: on Casper `sync/dest_preflight.sh` meets a `zcat` that is not gzip's,
+  reads no index and passes (fails open), before and after alike. Metrics unchanged.
