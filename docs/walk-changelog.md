@@ -21,15 +21,20 @@ benchmark scripts kept outside this repository.
 
 ## Open
 
-- **Tests that assert a timing outcome can fail on a loaded machine.**
+- **Tests that assert a timing outcome try a run up to four times.**
   `test_walkstat_stats_a_big_directory_on_every_rank`,
   `test_every_rank_gets_work_through_sharing` and
-  `test_walkfind_on_a_wide_directory_shares_its_batches` (asserts `shared > 0`; seen
-  2026-11-28) require that more than one rank gets work through a `share`. A share reply
-  needs the scanning rank to tick while others are idle; with more test workers than cores,
-  the scanning rank can finish before an idle rank's request arrives. All three pass alone;
-  the first two also in `make test-pbs` (noted in indexes-2; seen again on a 4-core
-  container).
+  `test_walkfind_on_a_wide_directory_shares_its_batches` require that more than one rank gets
+  work through a `share`. A share reply needs the scanning rank to tick while others are
+  idle; with more test workers than cores, the scanning rank can finish before an idle rank's
+  request arrives. On 2026-12-03 the first reddened three CI runs, and under load (6 at once)
+  it failed 13 of 72 runs on `main`. Since then each loops over `walk.sharing_tries()`
+  (`tests/conftest.py`): what must hold in every run is asserted in every run, and the test
+  fails only if no try showed work moving. The first also walks the wide tree (22,000
+  entries in one directory) where it walked 400 files, which the scanning rank finished in
+  milliseconds: with the tries alone it still failed one `make test` of two, all four tries
+  inside the same busy second. With both, 12 at once (load average 35): 0 of 72 failed, 5
+  took a second try, none a third. Four tries without sharing is a finding, not a flake.
 - **One unexplained failure of the termination-race test** (perf-1): a single local run in
   which 370 of 500 race cases failed in 162 s, too fast for the usual timeouts. Not
   reproduced.
