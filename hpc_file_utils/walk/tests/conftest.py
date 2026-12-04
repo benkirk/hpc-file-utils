@@ -110,12 +110,15 @@ class WalkResult:
         m = COUNT_RE.search(self.stdout)
         return int(m.group(1).replace(",", "")) if m else None
 
-    def ints(self, regex):
+    def ints(self, regex, missing=None):
         """The integers the groups of 'regex' (a pattern or a string) match in stdout,
-        '1,234' included; the test fails with this run's report if it does not match."""
+        '1,234' included; the test fails with this run's report if it does not match, or
+        gets 'missing' when that is given (a line a run prints only when it has a count)."""
         if isinstance(regex, str):
             regex = re.compile(regex, re.M)
         m = regex.search(self.stdout)
+        if m is None and missing is not None:
+            return missing
         assert m, self.report()
         return tuple(int(x.replace(",", "")) for x in m.groups())
 
@@ -267,9 +270,26 @@ def tree_names(root):
     return expected
 
 
+SHARING_TRIES = 4
+
+
+def sharing_tries(cwd):
+    """A working directory for each try of a run that must show work moving between ranks.
+
+    That outcome is timing's: a share reply needs the scanning rank to tick while another is
+    idle, and on a machine with more test workers than cores the scanning rank can finish
+    first. One such run in five failed under load (docs/walk-changelog.md, Open), with nothing
+    wrong. So a test loops over these, asserts what must hold in every run, ``break``s at the
+    first run that shared, and fails in the loop's ``else``: sharing never seen in
+    SHARING_TRIES runs is a finding, one run without it is not."""
+    for n in range(1, SHARING_TRIES + 1):
+        yield Path(cwd) / f"try{n}"
+
+
 class Walk:
     """Helpers handed to tests through the ``walk`` fixture."""
     run = staticmethod(run_walk)
+    sharing_tries = staticmethod(sharing_tries)
     tar_names = staticmethod(tar_names)
     tree_names = staticmethod(tree_names)
     exit_status_matches = staticmethod(exit_status_matches)

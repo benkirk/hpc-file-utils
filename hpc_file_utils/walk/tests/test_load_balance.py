@@ -52,16 +52,20 @@ def binary_tree(tmp_path_factory):
 @pytest.mark.parametrize("args", [[], ["--dirs-per-dispatch", "1"], ["--local-queue-max", "2"]])
 def test_every_rank_gets_work_through_sharing(walk, binary_tree, tmp_path, args):
     root, ndirs, nitems = binary_tree
-    r = walk.run("walkstat", [root], cwd=tmp_path, nranks=4, args=args)
-    assert r.ok, r.report()
-    assert r.total_count() == nitems, r.report()
-    lo, mean, hi = per_rank(r)
-    assert lo >= 1, r.report()
-    assert abs(mean * 3 - (ndirs + 1)) < 3, r.report()   # 3 workers walked each directory once
-    overflow, nshared, nrequests = shared(r)
-    if "--local-queue-max" not in args:
-        assert overflow == 0, r.report()          # never overflowed...
-        assert nshared > 0 and nrequests > 0, r.report()   # ... so the work moved by sharing
+    for cwd in walk.sharing_tries(tmp_path):
+        r = walk.run("walkstat", [root], cwd=cwd, nranks=4, args=args)
+        assert r.ok, r.report()
+        assert r.total_count() == nitems, r.report()
+        lo, mean, hi = per_rank(r)
+        assert abs(mean * 3 - (ndirs + 1)) < 3, r.report()   # 3 workers walked each directory once
+        overflow, nshared, nrequests = shared(r)
+        if "--local-queue-max" not in args:
+            assert overflow == 0, r.report()          # never overflowed: any work that moved, moved by sharing
+        # timing's part: every rank got a directory, and without an overflow by a share
+        if lo >= 1 and ("--local-queue-max" in args or (nshared > 0 and nrequests > 0)):
+            break
+    else:
+        pytest.fail(f"some rank got no work, or none moved by sharing, in any try\n{r.report()}")
 
 
 def test_single_worker_never_shares(walk, binary_tree, tmp_path):
