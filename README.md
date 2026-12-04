@@ -11,6 +11,7 @@ and Casper).
 | **[`hpc_file_utils/hsm/`](hpc_file_utils/hsm/README.md)** | `glade_hsm2`, the Python rewrite of `glade_hsm` (in progress; `status`, `inspect` and `recall` so far). |
 | **`tools/glade_hsm/`, `tools/glade_purge/`** | GLADE HSM and purge helper tools (bash). |
 | **[`deploy/`](deploy/README.md)** | The shared install on GLADE: one checkout per commit, an environment per host. |
+| **`bin/hfu-launch`** | Runs a walk tool of an install under MPI with the launcher and options that fit the host (`--help`; [deploy/README.md](deploy/README.md), "Using the install"). |
 | **[`docs/`](docs/README.md)** | Performance reference, design notes, the changelog, and history. Start at the map. |
 
 ## Try it

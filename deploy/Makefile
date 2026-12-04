@@ -219,6 +219,18 @@ update:
 	  ( cd "$$sha" && env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" $(BUILD) conda-env )
 	  "$$sha/conda-env-$(HOST)/bin/python" -m compileall -q "$$sha/hpc_file_utils" "$$sha/sync" "$$sha/tools"
 	  for t in $(TOOLS); do "$$sha/conda-env-$(HOST)/bin/$$t" --help >/dev/null; done
+	  # the launcher, where the commit has one (an older REF does not).  --print, since --help
+	  # ends before it looks at its install: this makes it activate the env just built, as the
+	  # build did, and find a tool in it
+	  # Not for a host-MPI build anywhere but derecho: the launcher refuses those (it knows
+	  # derecho's host launcher only), and such a build is used with its host's own mpiexec.
+	  if [ -e "$$sha/bin/hfu-launch" ]; then
+	    if [ "$(HFU_MPI)" = host ] && [ "$(HOST)" != derecho ]; then
+	      echo "update: bin/hfu-launch not tested: it does not launch a host-MPI build on $(HOST) (source etc/config_env.sh, then the host's mpiexec)"
+	    else
+	      env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" "$$sha/bin/hfu-launch" --print walkstat --dirs / >/dev/null
+	    fi
+	  fi
 	  # open only what this update made: this host's env.  Not chmod -R of the checkout:
 	  # another host may be building its env there (the 2026-11-11 race), and the
 	  # checkout itself was made under umask 022.
@@ -289,6 +301,9 @@ usage:
 	# This host's install, for a shell or a job script (bash):
 	export HFU_ROOT=$(ROOT)/current-$${NCAR_HOST}
 	source $${HFU_ROOT}/etc/config_env.sh      # loads the host's modules, activates its env
+	# Or, with nothing sourced, in a PBS job: the launcher activates the env for the one
+	# command and picks this host's mpiexec and CPU binding ($${HFU_ROOT}/bin/hfu-launch --help).
+	$${HFU_ROOT}/bin/hfu-launch walkstat --dirs /some/tree
 	# The scan scripts (scans/*.sh) source $${HFU_ROOT}/etc/config_env.sh when HFU_ROOT is set.
 	# HFU_MPI must match the build's (the default, auto, is what update builds with).
 	EOF

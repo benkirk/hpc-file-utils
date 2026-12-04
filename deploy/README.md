@@ -77,6 +77,48 @@ source ${HFU_ROOT}/etc/config_env.sh       # loads this host's modules, activate
 mpiexec ... walkstat --dirs ...
 ```
 
+Or let the launcher do both, in a job script that sources nothing:
+
+```bash
+export HFU_ROOT=<install>/current-${NCAR_HOST}
+${HFU_ROOT}/bin/hfu-launch walkfind --dirs /some/tree --name '*.nc' --output nc.list
+```
+
+`bin/hfu-launch [--depth N | --bind none] [--np N] [--mpi WORDS] [--print] <tool> [arguments]`
+activates the install it belongs to for that one command, so the job's own modules and
+environment stay as they were, and runs the tool on every rank of the job, in the job's
+directory, ending with the launcher's exit status. It picks what fits the MPI the env was
+built with:
+
+| env | command |
+|---|---|
+| Derecho (cray-mpich, PALS) | `mpiexec --no-transfer --cpu-bind depth --depth N <tool> ...` |
+| Casper, a laptop (conda-forge Open MPI) | `mpiexec -x PATH --hostfile $PBS_NODEFILE --bind-to none <tool> ...` |
+
+- **`--depth N`** is the CPUs per rank. On Derecho the default is the node's cores per rank,
+  at most 4: 4 at 32 ranks a node, 2 at 64, 1 at 128
+  (the walk README, ["CPU binding"](../hpc_file_utils/walk/README.md#cpu-binding)). The cores
+  are counted from the job's CPU set: PBS's `NCPUS` is 1 in a job on both hosts. With Open
+  MPI the default is `--bind-to none`, since left to itself it gave each rank one CPU in a
+  Casper job; `--depth N` binds there too (`--map-by slot:PE=N --bind-to core`), in a job of
+  one node. In a job of more it is refused: on two Casper nodes Open MPI could not bind the
+  second node's ranks, and one such failed launch ended with status 0.
+  `--bind none` asks for no binding with either.
+- **`--np N`** runs N ranks, not all of the job's; **`--mpi WORDS`** adds launcher words
+  (split on blanks).
+- **`--print`** shows the command line and where the tool is, and runs nothing.
+- It needs `NCAR_HOST` (login shells and `#!/bin/bash -l` jobs have it), and on Derecho a PBS
+  job: cray-mpich launches nowhere else.
+- **It is a convenience, never the only way.** With the env active the tools are ordinary MPI
+  programs, and the first form above (`source ${HFU_ROOT}/etc/config_env.sh`, then
+  `mpiexec ... <tool>`) always works. That is the way for an env built with `HFU_MPI=host`
+  anywhere but Derecho, which the launcher refuses: the only host launcher it knows is
+  Derecho's, and each MPI's launch words are its own.
+- What it reports goes to stderr; stdout is the tool's.
+
+`sync/`'s `run_hfu` and the scan scripts still carry their own launch lines: they name an
+install by `hfu_root` or `HFU_ROOT`, which must hold the launcher before they can use it.
+
 The scan scripts (`scans/scan_dir_job_array.sh`, `all_cs.sh`, `test_scan_dir.sh`)
 already source `${HFU_ROOT}/etc/config_env.sh` when `HFU_ROOT` is set, so production
 scans move to the install by setting `HFU_ROOT` in their job environment.
@@ -89,7 +131,9 @@ conda-forge's does not, so Casper switched on 2026-11-14. On Casper, launch acro
 `mpiexec -x PATH --hostfile $PBS_NODEFILE ...`: the env is active on the first node only.
 An env built with another `HFU_MPI` (`make update HFU_MPI=host` on Casper) must be used with
 the same `HFU_MPI` set before sourcing. Otherwise `config_env.sh` looks for an env that was
-never built, and fails, since users cannot write the install.
+never built, and fails, since users cannot write the install. `bin/hfu-launch` does not launch
+such a build off Derecho (above), so update links it without the launcher's test and says so;
+launch it with the host's own `mpiexec`.
 
 ## Prerequisites
 

@@ -343,8 +343,54 @@ def test_update_needs_a_host(site):
 
 
 @needs_gmake
+def test_a_launcher_that_fails_keeps_the_build_from_being_linked(site):
+    """update's smoke test runs bin/hfu-launch --print on a tool where the commit has one,
+    with the host and the MPI of the build and none of make's own variables (the launcher's
+    config_env.sh runs make); a commit without one (an older REF) deploys as before, which
+    every other test here shows."""
+    launcher = site["src"] / "bin" / "hfu-launch"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\nexit 3\n")
+    launcher.chmod(0o755)
+    bad = site["commit"]("a launcher that fails")
+    proc = site["make"]("derecho", "update", check=False)
+    assert proc.returncode != 0
+    assert _links(site["root"], "derecho") == (None, None)
+    assert not (site["root"] / bad / ".deployed-derecho").exists()
+    launcher.write_text('#!/bin/sh\n'
+                        'echo "$*|$NCAR_HOST|$HFU_MPI|${MAKEFLAGS-unset}|${MFLAGS-unset}|${MAKELEVEL-unset}"'
+                        ' > "$(dirname "$0")/../launcher.called"\n')
+    good = site["commit"]("a launcher that works")
+    site["make"]("derecho", "update")
+    assert _links(site["root"], "derecho") == (good, None)
+    assert (site["root"] / good / "launcher.called").read_text() == "--print walkstat --dirs /|derecho|auto|unset|unset|unset\n"
+
+
+@needs_gmake
+def test_a_host_mpi_build_off_derecho_is_linked_without_the_launchers_test(site):
+    """bin/hfu-launch refuses an env built with HFU_MPI=host anywhere but derecho, so
+    update does not run it for such a build (make update HFU_MPI=host on casper): the
+    tools' --help still gate it, and it is used with the host's own mpiexec."""
+    launcher = site["src"] / "bin" / "hfu-launch"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\nexit 3\n")          # as the real one would refuse
+    launcher.chmod(0o755)
+    sha = site["commit"]("a launcher that refuses")
+    proc = site["make"]("casper", "update", HFU_MPI="host")
+    assert "bin/hfu-launch not tested" in proc.stdout
+    assert _links(site["root"], "casper") == (sha, None)
+    assert (site["root"] / sha / "conda-env-casper" / "hfu_mpi").read_text().strip() == "host"
+    # the same build on derecho, and casper's usual one, do run it
+    for host, env in (("derecho", {"HFU_MPI": "host"}), ("casper", {})):
+        other = site["commit"]("again for %s" % host)
+        proc = site["make"](host, "update", check=False, **env)
+        assert proc.returncode != 0 and not (site["root"] / other / (".deployed-" + host)).exists()
+
+
+@needs_gmake
 def test_usage_names_this_hosts_current():
     out = subprocess.run([GMAKE, "-s", "-f", str(DEPLOY_MAKEFILE), "usage", "ROOT=/opt/x"],
                          capture_output=True, text=True, check=True).stdout
     assert "export HFU_ROOT=/opt/x/current-${NCAR_HOST}" in out
     assert "source ${HFU_ROOT}/etc/config_env.sh" in out
+    assert "${HFU_ROOT}/bin/hfu-launch walkstat --dirs" in out
