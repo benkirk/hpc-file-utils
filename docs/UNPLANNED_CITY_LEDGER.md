@@ -28,6 +28,7 @@ merged) with the pull request that added this ledger.
 |:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|:--|
 | 0 | 2026-11-28 | 61eefb8 | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 2 (2) | 13 (28) | 4 (53) | 9 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
 | 1 | 2026-11-28 | 2acf48f | 0 (0) | 0 (0) | 3 (2) | 0 (0) | 4 (4) | 14 (30) | 4 (53) | 11 (7) | 0 (0) | 4 (0) | 6 (3) | 2 (0) | 0 (0) |
+| 2 | 2026-12-03 | #55 | 0 (0) | 0 (0) | 6 (2) | 1 (0) | 4 (4) | 16 (36) | 3 (48) | 12 (8) | 0 (0) | 4 (0) | 7 (5) | 2 (0) | 0 (0) |
 
 ## Untriaged
 
@@ -105,3 +106,54 @@ the PR); tried and dropped (with numbers); open.
 - **Metrics:** row 1. Rises against row 0: `helper-bypass` 2 to 4, the two rows this sweep
   added (both by design); `test-helpers` 13 to 14, `cold` (#40); `shell-funcs` 9 to 11, `count`
   and `ok` (#40's twin of the bash recall test, see Open).
+
+### Sweep 2: area, what #52 to #54 added, 2026-12-03
+
+- **Mode:** area: the walk options of #52 (`--dirs-from`, `--summary-json`), `bin/hfu-launch`
+  (#53) and `walkrm --files-from` (#54), read as one design on a merge of the three heads
+  while they were under review, then on `main`. **End commit:** `12166ca`, unmoved (#43 to
+  #51 are still a window to read). **Read at:** `672db8c`.
+- **Done** (this entry's PR, #55):
+  - S4: `present()`, which names the files a run wrote for `--summary-json`, from
+    `find/tool.py` to `common/summary.py` (`walkrm`'s tool imported it from `walkfind`'s);
+    `rm/listing.py` opens its list through `index.open_index(binary=True)` in place of its own
+    copy of the gzip test.
+  - S5: `ENV_BY_DESIGN` rows for `HFU_LAUNCH_CONFIG` and `HFU_LAUNCH_CORES` (the launcher's
+    test hooks) and a truer one for `HFU_MPI_MODE`, which the launcher reads; a comment where
+    `etc/config_env.sh` sets it.
+  - From the reviews of #52 to #54, in those PRs: the two list readers born together disagreed
+    (`--dirs-from` took a line as written, `--files-from` unescaped it), settled by #54 reading
+    plain lines as written and refusing a backslash.
+- **Tried and dropped:**
+  - S4's second half, `rm/listing.py`'s header parse onto `index.read_header()`: that one
+    wants `tool=` and `columns=` and an exact first field, and a list may be records after
+    `sort | head` or a header that gives columns only. Making it lenient would change what
+    `read_index()` accepts.
+  - S6, the walk tests' `walkfind`, `walkrm` and `tree` helpers into `conftest.py`: each name
+    is two to five functions with different arguments and different jobs (one `walkfind`
+    returns NUL-split paths, the other the list file; one `walkrm` removes trees, the other
+    reads a list). No shared body.
+- **Open:**
+  - S1 (`propagate`, picked, its own PR: it changes behavior): one rule for an earlier run's
+    per-rank files. `walkfind` clears its lists and `walkrm` its skipped lists; `walkrm`
+    refuses a taken index name; the other tools do neither. Agreed 2026-12-03: a run clears
+    what it derives (dry-run lists, `walkstat`'s and `walkfind`'s index) and refuses where an
+    earlier run's records are (`walktar`'s tars and their index, `walksync`'s index).
+  - S2 and S3 (`shell`, `drift`, picked): `sync/pairs.sh`'s `run_hfu` and the three `scans/`
+    scripts onto `bin/hfu-launch`, once the shared install has it, with `--depth 2` kept
+    explicit for the scans (the launcher's default at 32 ranks a node is 4); with it, the
+    Casper `hfu_bind` comment in `sync/pairs.sh`, which says Open MPI does not bind where a job
+    measured one CPU a rank.
+  - `tests`: the three timing tests of `docs/walk-changelog.md` (Open) reddened three CI runs
+    on 2026-12-03. Under load (6 at once, 72 runs a side, turn about)
+    `test_walkstat_stats_a_big_directory_on_every_rank` failed 13 times on `main`'s walk code
+    and 16 on #52 and #54's: the tests, not the changes. A fix of their own is proposed.
+  - `CLAUDE.md` and the skills (the user's to edit): a layout row for `bin/`, the dry-run rule
+    against list mode's skipped lists and index, the seeding case in the Manager trace, a
+    brief entry for `bin/`.
+- **Metrics:** row 2. Rises against row 1, all from #43 to #54 and none from this PR:
+  `py-dup-names` 3 to 6 (`columns`, `entries` and `stamp`: one name, different jobs, read);
+  `dup-constants` 0 to 1 (`VERSION`: the index format's and the JSON summary's, two formats
+  that are both at 1); `test-helpers` 14 to 16 (`walkfind`, `walkrm`: S6); `shell-funcs` 11 to
+  12 (`usage` and `refuse` arrived with `bin/hfu-launch` and its test); `env-vars` 6 to 7 names with 3 to 5
+  by design (the launcher's two hooks). `shell-dup` fell, 4 to 3.
