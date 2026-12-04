@@ -20,6 +20,12 @@ directories (BatchQueue: walksync's copy batches last, costliest first). To the 
 and to this argument, a batch is one unit of work: it reads nothing of one but an
 optional 'cost'.
 
+Seeded batches: walkrm --files-from walks nothing. Its work is a list, which rank 0 reads
+and cuts into ListBatches (rm/listing.py) and puts in the Manager's queue before run()
+(Tool.seed(), cli.py), with no directory at all. They are batches queued here like any a
+share_reply brought, only earlier: before the first receive, so before any 'ready' could
+be answered.
+
 Messages (tags in protocol.py; 'payload' is the (items, bytes, queued, extra) tuple):
 
   worker -> manager
@@ -60,7 +66,8 @@ How the Manager decides the walk is done:
      (MPI's non-overtaking rule applies to messages from one sender that match the
      same receive). When it gets a worker's 'ready', it has already received every
      dir_reply and share_reply that worker sent before it, and so every batch: batches
-     reach the Manager only inside a share_reply, and a worker only inside an execute,
+     reach the Manager only inside a share_reply (or are seeded before its first
+     receive), and a worker only inside an execute,
      the answer to a 'ready'. (The old loop probed each tag separately,
      so it could see a 'ready' before the dir_reply sent just ahead of it, decide
      everyone was idle, and lose or hang on that dir_reply.)

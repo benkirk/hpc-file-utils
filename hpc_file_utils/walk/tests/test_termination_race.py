@@ -22,6 +22,9 @@ The walktar one runs with the reader threads (--read-ahead, default 16) and with
 storm archives 20,000 files on 3 ranks: on derecho scratch, with 16 test workers at once,
 the plain tar.add() path (0) takes 45-58 s, so it gets HFU_RACE_TAR_TIMEOUT (default 120 s).
 A hang never finishes, so the longer limit still catches one.
+
+A third: walkrm --files-from, whose Manager is seeded with batches before it receives
+anything and never has a directory (test_a_seeded_list_terminates_and_removes_everything).
 """
 
 import os
@@ -59,3 +62,28 @@ def test_batch_storm_terminates_and_archives_everything(walk, wide_tree, tmp_pat
     names = walk.tar_names(tmp_path)
     assert len(names) == len(set(names)), f"run {run} archived an entry twice"
     assert set(names) == walk.tree_names(wide_tree.root), f"run {run} lost a batch:\n{r.report()}"
+
+
+@pytest.mark.mpi
+@pytest.mark.timeout(RUN_TIMEOUT + 60)
+@pytest.mark.parametrize("nfiles, per_batch", [(1, 1), (3, 1), (600, 2)], ids=["one-batch", "a-batch-each", "storm"])
+@pytest.mark.parametrize("run", range(RUNS))
+def test_a_seeded_list_terminates_and_removes_everything(walk, tmp_path, run, nfiles, per_batch):
+    """walkrm --files-from: the Manager starts with batches in its queue and no directory
+    (Tool.seed()), and nothing ever arrives in a share reply. Fewer batches than workers
+    (the others' 'ready' is never answered with work), one each, and 300 for three: every
+    run ends, and every listed file is gone."""
+    root = tmp_path / "root"
+    for d in range(3):
+        (root / f"d{d}").mkdir(parents=True)
+    names = [root / f"d{i % 3}" / f"f{i:04d}" for i in range(nfiles)]
+    for f in names:
+        f.write_bytes(b"x")
+    listed = tmp_path / "list.txt"
+    listed.write_text("".join(f"{f}\n" for f in names))
+    r = walk.run("walkrm", [], cwd=tmp_path / "run", timeout=RUN_TIMEOUT,
+                 args=["--allowed-root", root, "--files-from", listed, "--batch-files", per_batch])
+    assert not r.timed_out, f"run {run} hung:\n{r.report()}"
+    assert r.returncode == 0, r.report()
+    assert r.ints(r"^--> Removed ([\d,]+) of ([\d,]+) listed entries") == (nfiles, nfiles), r.report()
+    assert not any(f.exists() for f in names), f"run {run} left a listed file:\n{r.report()}"

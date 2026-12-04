@@ -24,7 +24,9 @@ class Tool:
     reports = True           # writes walkstat's summary, userlists and --spreadsheet
     reports_help = 'The summary and the userlists, written in the working directory.'
     indexes = True           # has --index
-    selects = 'counted'      # what the selecting filters decide; None: the tool takes no filters
+    selects = 'counted'      # what the selecting filters decide, for --help
+    prunes = True            # takes --exclude; False: refused, and out of --help (walkrm)
+    filters_help = None      # the filter group's text in --help, when the usual one does not fit
     errors_exit = None       # the exit status when anything failed: None for 0, or 2 with
                              # --fail-on-errors (walkstat, walktar); 1 for the tools whose
                              # result is wrong if anything was missed (walksync, walkfind, walkrm)
@@ -40,6 +42,11 @@ class Tool:
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
         """The tool's own options, after the common ones and the filters."""
 
+    def needs_dirs(self, args: argparse.Namespace) -> bool:
+        """False if these options name what to work on some other way than --dirs
+        (walkrm --files-from): then no directory is not a usage error."""
+        return True
+
     def check(self, parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         """After parsing, once the --dirs exist: the tool's consistency checks (parser.error)
         and derived settings; FileNotFoundError for a path of its own that is missing."""
@@ -49,6 +56,10 @@ class Tool:
         if args.filters is None:
             return []
         return [f'Filters: {args.filters.describe()}']
+
+    def seed(self, manager) -> None:
+        """Rank 0, once the Manager exists and before the walk: work for its queues that
+        no walk will find (walkrm --files-from: the list's batches, manager.py)."""
 
     def finish(self, walker) -> None:
         """Every rank (the Manager and the workers), after the walk ended and before the

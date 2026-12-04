@@ -82,8 +82,10 @@ Start from `devel`, or whatever that repo's own workflow says.
   of an archived tree.
 - **walksync's** are one run's copies, or with `dry-run=yes` in the header what a run
   would copy: real source stats, but a subset of the tree. **walkfind's** (added after this
-  note was first written) are the entries one search listed, also a subset. A usage import
-  should refuse both, or at least say so; `tool=` in the header tells. With the header unseen by
+  note was first written) are the entries one search listed, also a subset. **walkrm's**
+  (`walkrm --files-from --index`, later still) are the entries one removal took: a subset,
+  and of what is no longer there. A usage import
+  should refuse all three, or at least say so; `tool=` in the header tells. With the header unseen by
   `parse_line()`, that check belongs in `can_parse()` or the import wrapper.
 
 ## Test material

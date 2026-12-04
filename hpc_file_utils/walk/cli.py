@@ -92,7 +92,7 @@ def main(app, argv=None):
         from hpc_file_utils.walk.common.manager import Manager
         if args.verbose:
             print(f'All Options: {args}')
-        else:
+        elif args.dirs:      # none: the tool's work is not a walk (walkrm --files-from), and its banner says what it is
             print(f'Processing Directories: {args.dirs}')
         for line in tool.banner(args):
             print(line)
@@ -101,6 +101,7 @@ def main(app, argv=None):
             print(f"CPUs per rank: {cpus} (the launcher's binding; a rank's threads share them: "
                   f"mpiexec --cpu-bind depth --depth 2 gives each rank two cores, the walk README's 'CPU binding')", flush=True)
         walker = Manager(options=args)
+        tool.seed(walker)        # work no walk will find (walkrm --files-from)
 
     walk_log.setup(rank, walker.options.verbose)   # now that every rank has the options
     run_walker(walker, rank)
