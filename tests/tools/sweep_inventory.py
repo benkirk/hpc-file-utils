@@ -150,7 +150,10 @@ TOOL_LIST_BY_DESIGN = {
 # document names is undocumented; one a document names that nothing reads is unread.
 ENV_VAR = re.compile(r"\b((?:HFU|GLADE_HSM)_[A-Z][A-Z0-9_]*)\b")
 ENV_BY_DESIGN = {
-    "HFU_MPI_MODE": "HFU_MPI resolved; internal to the Makefile and etc/config_env.sh",
+    "HFU_MPI_MODE": "HFU_MPI resolved, never set by a user: the Makefile's and etc/config_env.sh's, "
+                    "which bin/hfu-launch reads after sourcing it",
+    "HFU_LAUNCH_CONFIG": "bin/hfu-launch's test hook (its header): a stand-in for etc/config_env.sh",
+    "HFU_LAUNCH_CORES": "bin/hfu-launch's test hook (its header): the node's core count",
     "HFU_MODULES": "a Makefile variable: the host's module list, read from etc/modules-<host>",
     "HFU_MAKE": "etc/config_env.sh's own variable: the GNU make it found",
 }
