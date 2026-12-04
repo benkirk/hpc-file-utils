@@ -3,7 +3,8 @@
 import os
 import shlex
 
-from hpc_file_utils.walk.common.index import add_index_argument
+from hpc_file_utils.walk.common.index import add_index_argument, replace_rank_indexes
+from hpc_file_utils.walk.common.rankfile import clear, earlier
 from hpc_file_utils.walk.common.tool import Tool
 from hpc_file_utils.walk.sync.rsync import RSYNC_OPTS, choose_rsync, inflight_mode, rsync_base_opts
 
@@ -65,6 +66,12 @@ class SyncTool(Tool):
         src, dest = os.path.realpath(args.dirs[0]), os.path.realpath(args.dest)
         if src == dest or dest.startswith(src.rstrip('/') + '/') or src.startswith(dest.rstrip('/') + '/'):
             parser.error(f'the source and the destination must not hold each other: {src} -> {dest}')
+        # an earlier run's files under this run's names (common/rankfile.py): a dry run's list
+        # and index are made again; the index of what a run copied is a record, and refuses
+        if args.dry_run:
+            clear(earlier(DRYRUN_FILE.format(0)))
+        if args.index:
+            replace_rank_indexes(parser, args.summary_prefix)
 
     def banner(self, args):
         lines = [f"Syncing {args.dirs[0]}/ -> {args.dest}/{' (dry run: copying nothing)' if args.dry_run else ''}"]

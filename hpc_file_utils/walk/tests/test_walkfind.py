@@ -207,8 +207,9 @@ def test_bad_options_are_refused(walk, golden_tree, tmp_path, args, message):
 
 
 def test_summary_json_names_only_the_files_this_run_wrote(walk, tmp_path):
-    """A rank with nothing to list opens no file, so one an earlier run left under its name
-    stays: the JSON's lists and index are the files written now, not the ones lying there."""
+    """A rank with nothing to list opens no file. What an earlier run left under its name is
+    removed at the start (common/rankfile.py), so the JSON's lists and index, the files
+    written now, are also all a glob of those names finds."""
     root = tmp_path / "root"
     root.mkdir()
     (root / "only").write_text("x")
@@ -216,10 +217,10 @@ def test_summary_json_names_only_the_files_this_run_wrote(walk, tmp_path):
     cwd.mkdir()
     for rank in (1, 2, 3):
         (cwd / f"walkfind-r{rank:03d}.list").write_text("/stale\n")
-        (cwd / f"index-r{rank:03d}.tsv").write_text("stale\n")
+        (cwd / f"index-r{rank:03d}.tsv").write_text("# hfu-index v1\ttool=walkfind\tcolumns=rec,path\troot=/stale\n")
     r = walk.run("walkfind", [root], cwd=cwd, args=["--index", "--summary-json", "s.json"])
     assert r.ok, r.report()
     s = json.loads((cwd / "s.json").read_text())
     for names, pattern in ((s["lists"], "walkfind-r*.list"), (s["index"], "index-r*.tsv")):
-        fresh = sorted(str(p) for p in cwd.glob(pattern) if "stale" not in p.read_text())
-        assert names == fresh and len(fresh) == 1, r.report()
+        assert names == sorted(str(p) for p in cwd.glob(pattern)) and len(names) == 1, r.report()
+        assert "stale" not in Path(names[0]).read_text()

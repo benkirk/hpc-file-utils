@@ -884,3 +884,25 @@ tree mode is unchanged, and so is everything it prints.
 - **Not done:** `--max-files` or `--max-bytes` (cap the list with `head`), and a guard that
   refuses a whole tree holding anything newer than a cutoff (a `walkfind --index` of the same
   roots just before the removal answers it).
+
+### An earlier run's per-rank files (sweep 2, 2026-12-03)
+
+A rank with nothing to write opens no file, and a run on fewer ranks opens fewer. In a
+directory an earlier run used, a glob of the per-rank names therefore read some of that run's
+files as this run's: a review of `walkrm --files-from` removed nine files of an earlier
+listing that way. `walkfind` cleared its lists and `walkrm` its skipped lists and refused a
+taken index name; the other tools did nothing. Now rank 0 settles it in every tool's
+`check()`, before any rank opens a file (`common/rankfile.py`):
+
+- **Made again, so removed** (stderr says how many): `walkfind`'s lists, the dry-run lists of
+  `walksync` and `walkrm` (on a dry run), `walkrm`'s skipped lists, and with `--index` the
+  index files under this run's names whose header says `walkstat`, `walkfind` or
+  `dry-run=yes`, plain and gzip alike.
+- **A record, so the run is refused** (exit 2, nothing removed): an index of what `walksync`
+  copied or `walkrm` removed, an index file whose header cannot be read, and for `walktar` any
+  `output-r*.tar` or its `.idx`. `walkrm --index` refuses any taken name, as before.
+- **Changed for a user:** a `walktar` rerun in the directory of an earlier one is refused
+  where it wrote over some tars and left the rest; a `walksync --index` rerun after a real copy
+  is refused where it left or wrote over the copy's record (a dry run, then the real run, goes
+  through); `walkstat --index` and `walkfind --index` remove the index files of ranks that
+  write none this time. Nothing on stdout changes.

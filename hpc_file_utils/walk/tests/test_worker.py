@@ -280,7 +280,8 @@ def test_walktar_scan_stats_nothing_but_subdirectories(tree, monkeypatch):
     for i in range(3):
         (tree / f"f{i}").write_bytes(b"x" * 100)
     (tree / "sub").mkdir()
-    w = _batch_worker(1000, 1 << 30)
+    w, other = _batch_worker(1000, 1 << 30), _batch_worker(1000, 1 << 30)    # both before any tar: the options refuse a directory that holds one
+    other.rank = 2
     real_lstat, stats = os.lstat, []
     monkeypatch.setattr(worker_mod.os, "lstat", lambda p: (stats.append(p), real_lstat(p))[1])
     w.process_directory(str(tree))
@@ -290,8 +291,6 @@ def test_walktar_scan_stats_nothing_but_subdirectories(tree, monkeypatch):
     assert (w.batch, w.batch_bytes) == ([], 0)
     assert not set(stats) & set(files)                         # no file stat'ed yet (sub: di.stat(); the dirs tar: the root)
     assert w.stats.num_items == 1                              # sub
-    other = _batch_worker(1000, 1 << 30)
-    other.rank = 2
     other.process_batch(w.local_batches.pop())                 # 'shared' to another rank
     assert (sorted(other.batch), other.batch_bytes) == (files, 300)
     assert other.stats.num_items == 3 and w.stats.num_items == 1

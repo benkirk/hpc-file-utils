@@ -1,7 +1,14 @@
 """walktar: one tar per batch of files, plus one per rank for the directories (common/tool.py)."""
 
+import os
+import re
+
 from hpc_file_utils.walk.common.index import add_index_argument
 from hpc_file_utils.walk.common.tool import Tool
+
+
+# the names tar/worker.py writes, of any rank and batch, with their --index files
+OUTPUT_RE = re.compile(r'output-r\d{3,}-(b\d{5,}|dirs)\.tar(\.idx(\.gz)?)?')
 
 
 class TarTool(Tool):
@@ -21,8 +28,15 @@ class TarTool(Tool):
         add_index_argument(parser, 'Write an index beside each tar, <tar>.idx: one line per member with its metadata (type, size, allocation, mode, owner, the times as found before the read, inode) and its offsets in the tar, so a member can be found or extracted without reading the whole tar; see the walk README, "Indexes"')
 
     def check(self, parser, args):
+        """An earlier run's tars in the working directory refuse this one (common/rankfile.py):
+        they are that run's work, never removed here, and this run would write over some and
+        leave the rest, to be read as one archive."""
         if args.read_ahead < 0:
             parser.error('--read-ahead must be at least 0')
+        taken = sorted(name for name in os.listdir('.') if OUTPUT_RE.fullmatch(name))
+        if taken:
+            parser.error(f"tar files of an earlier run are in this directory ({taken[0]}{', ...' if len(taken) > 1 else ''}): "
+                         'a run writes over none. Give this run a directory of its own, or move them')
 
     def report(self, manager, stats):
         """What was written, then walkstat's reports of what was archived."""

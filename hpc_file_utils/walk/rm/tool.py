@@ -3,9 +3,9 @@ rails (common/tool.py)."""
 
 import logging
 import os
-import re
 
 from hpc_file_utils.walk.common.index import add_index_argument
+from hpc_file_utils.walk.common.rankfile import clear, earlier
 from hpc_file_utils.walk.common.summary import present
 from hpc_file_utils.walk.common.tool import Tool
 
@@ -15,7 +15,6 @@ DRYRUN_FILE = 'walkrm-dryrun-r{:03d}.txt'        # each worker's --dry-run list,
 DRYRUN_FILES = DRYRUN_FILE.replace('{:03d}', '*')
 SKIPPED_FILE = 'walkrm-skipped-r{:03d}.tsv'      # --files-from: each worker's 'reason<TAB>path' of what it left
 SKIPPED_FILES = SKIPPED_FILE.replace('{:03d}', '*')
-SKIPPED_RE = re.compile(r'walkrm-skipped-r\d{3,}\.tsv')      # exactly those: a copy kept under another name stays
 
 
 def strictly_under(path, root):
@@ -116,6 +115,8 @@ class RmTool(Tool):
                 outer = os.path.dirname(outer)
         args.dirs_given = list(args.dirs)
         args.dirs = targets
+        if args.dry_run:
+            clear(earlier(DRYRUN_FILE.format(0)))      # an earlier dry run's lists (common/rankfile.py)
         args.target_devs = {t: os.lstat(t).st_dev for t in targets}
 
     def check_list(self, parser, args, roots):
@@ -138,11 +139,8 @@ class RmTool(Tool):
         args.files_from = os.path.abspath(args.files_from)
         if not os.path.isfile(args.files_from):
             raise FileNotFoundError(f'--files-from: no such file: {args.files_from}')
-        here = sorted(os.listdir('.'))
         if args.index:
-            stem, rank, tail = rank_index_name(args.summary_prefix, 0).rpartition('r000')
-            ours = re.compile(re.escape(stem) + r'r\d{3,}' + re.escape(tail) + r'(\.gz)?')
-            taken = [name for name in here if ours.fullmatch(name)]
+            taken = earlier(rank_index_name(args.summary_prefix, 0), gz=True)
             if taken:
                 parser.error(f"--index would write over index files that are here ({taken[0]}{', ...' if len(taken) > 1 else ''}): "
                              'give --summary-prefix a name of its own, or move them')
@@ -152,9 +150,9 @@ class RmTool(Tool):
             parser.error(f'--files-from {e}')
         args.dirs_given = []
         args.target_devs = {}
-        for stale in here:
-            if SKIPPED_RE.fullmatch(stale):
-                os.unlink(stale)
+        clear(earlier(SKIPPED_FILE.format(0)))
+        if args.dry_run:
+            clear(earlier(DRYRUN_FILE.format(0)))
 
     def seed(self, manager):
         """Rank 0: the list's batches, into the Manager's queue before the walk."""
