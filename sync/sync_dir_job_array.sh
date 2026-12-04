@@ -178,8 +178,8 @@ msrsync=$(pwd)/msrsync
 [[ -f ${msrsync} ]] || { echo "${msrsync}: no such file!";   exit 1; }
 [[ -x ${msrsync} ]] || { echo "${msrsync}: not executable?"; exit 1; }
 
-# every pair: walkfind (the HSM preflight) comes from the shared install
-[[ -f ${hfu_root}/etc/config_env.sh ]] || { echo "ERROR: hfu_root ${hfu_root}: no etc/config_env.sh"; exit 1; }
+# every pair: walkfind (the HSM preflight) comes from the shared install, through its launcher
+[[ -x ${hfu_root}/bin/hfu-launch ]] || { echo "ERROR: hfu_root ${hfu_root}: no bin/hfu-launch"; exit 1; }
 
 which dsync >/dev/null 2>&1 || { echo "Cannot locate dsync!!"; exit 1; }
 
@@ -319,7 +319,7 @@ fi
 # the bulk copy, on all nodes: walksync (copier: walksync), else mpifileutils' dsync - which
 # cannot exclude or chmod, so not for hsm/chmod pairs.
 if [[ ${copier} == walksync ]]; then
-    echo -n "...running walksync (${walksync_bind}; $(walksync_args "${walksync_use_inplace}" | paste -sd ' ')) ${srcdir} -> ${destdir} at $(date)... "
+    echo -n "...running walksync ($(launch_opts "${walksync_bind}"); $(walksync_args "${walksync_use_inplace}" | paste -sd ' ')) ${srcdir} -> ${destdir} at $(date)... "
     sstart=$(date +%s)
     run_walksync
     rc=$?

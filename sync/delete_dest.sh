@@ -30,7 +30,7 @@ cd "${PBS_O_WORKDIR:-$(pwd)}" || exit 1
 
 pair_load "${pair:?usage: qsub -v pair,confirm[,preflight,dryrun_rm] delete_dest.sh}" || exit 1
 delete_dest_check "${confirm:-}" "${preflight:-}" || exit 1
-[[ -f ${hfu_root}/etc/config_env.sh ]] || { echo "ERROR: hfu_root ${hfu_root}: no etc/config_env.sh"; exit 1; }
+[[ -x ${hfu_root}/bin/hfu-launch ]] || { echo "ERROR: hfu_root ${hfu_root}: no bin/hfu-launch"; exit 1; }
 
 lock="$(sync_lock)"
 lockfile -r 0 "${lock}" || { echo "ERROR: [${pair}] cannot take ${lock}: a sync job is running"; exit 1; }

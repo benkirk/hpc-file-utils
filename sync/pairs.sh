@@ -85,25 +85,53 @@ hfu_host()
 
 
 #--------------------------------------------------------------
+# bind_default : the binding setting's default on this host (hfu_bind, walksync_bind), in
+# bin/hfu-launch's terms: derecho 4 CPUs a rank (each rank's walk threads or rsyncs need
+# CPUs beyond its own, and PALS gives it one); casper none, since conda-forge Open MPI left
+# alone held each rank to one CPU in a job (measured for #53), and the launcher refuses a
+# number in a casper job of more than one node
+bind_default()
+{
+    [[ $(hfu_host) == casper ]] && echo none || echo 4
+}
+
+
+#--------------------------------------------------------------
+# bind_check <key> <value> : a binding setting is CPUs per rank, N, or 'none': what
+# bin/hfu-launch's --depth N and --bind none take, and turn into the host's mpiexec words.
+# Refuses (1, says why) anything else, mpiexec's own words included.
+bind_check()
+{
+    [[ $2 =~ ^([1-9][0-9]*|none)$ ]] && return 0
+    echo "ERROR: [${pair}] $1: '$2': give CPUs per rank (e.g. 4) or none, which bin/hfu-launch turns into mpiexec's words: '--cpu-bind depth --depth 4' is now 4, '--bind-to none' none" >&2
+    return 1
+}
+
+
+#--------------------------------------------------------------
+# launch_opts <bind> : bin/hfu-launch's options for a checked binding setting
+launch_opts()
+{
+    case "$1" in
+        none) echo "--bind none" ;;
+        *)    echo "--depth $1" ;;
+    esac
+}
+
+
+#--------------------------------------------------------------
 # hfu_load : sets hfu_root and hfu_bind (validated), for every pair: the HSM preflight runs
 # walkfind from the shared install whatever the copier. called by copier_load.
 #   hfu_root: the hpc-file-utils install [/glade/u/apps/opt/hpc-file-utils/current-<host>]
-#   hfu_bind: mpiexec CPU binding for walkfind (and the dest preflight and delete)
-#             [derecho: --cpu-bind depth --depth 4; casper: --bind-to none]
-# casper: conda-forge Open MPI given no binding words held each rank to one CPU in a job
-# (measured for #53), so the default asks for none, as walksync_bind's does
+#   hfu_bind: CPUs per rank, or none, for walkfind (and the dest preflight and delete)
+#             [bind_default: derecho 4, casper none]
 hfu_load()
 {
-    local host default_bind
-    host="$(hfu_host)"
-    [[ ${host} == derecho ]] && default_bind="--cpu-bind depth --depth 4" || default_bind="--bind-to none"
-    hfu_root="$(setting hfu_root "/glade/u/apps/opt/hpc-file-utils/current-${host}")"
-    hfu_bind="$(setting hfu_bind "${default_bind}")"
+    hfu_root="$(setting hfu_root "/glade/u/apps/opt/hpc-file-utils/current-$(hfu_host)")"
+    hfu_bind="$(setting hfu_bind "$(bind_default)")"
     [[ ${hfu_root} =~ ^/[-A-Za-z0-9_./]+$ ]] \
         || { echo "ERROR: [${pair}] hfu_root: '${hfu_root}' must be an absolute path" >&2; return 1; }
-    # split on blanks into words, never through a shell: no quotes, no globs
-    [[ ${hfu_bind} =~ ^[-A-Za-z0-9_.,=:/@+%[:space:]]*$ ]] \
-        || { echo "ERROR: [${pair}] hfu_bind: '${hfu_bind}': only letters, digits, blanks and -_.,=:/@+% (split on blanks, no quoting)" >&2; return 1; }
+    bind_check hfu_bind "${hfu_bind}"
 }
 
 
@@ -129,23 +157,15 @@ copier_load()
     [[ -z ${pair_chmod} || ${pair_chmod} == "Du+w" ]] \
         || { echo "ERROR: [${pair}] copier: walksync copies with --chmod=Du+w, which chmod: '${pair_chmod}' contradicts" >&2; return 1; }
 
-    # (for the job script; walksync_bind is also read below, through ${!k})
-    # shellcheck disable=SC2034
     walksync_opts="$(setting walksync_opts "--rsyncs 8")"
-    # each rank's rsyncs need CPUs beyond its own: derecho (PALS) gives each rank 4; casper
-    # (conda-forge Open MPI) binds none, which must be asked for: left alone it gives one each
-    local default_bind="--cpu-bind depth --depth 4"
-    [[ $(hfu_host) == casper ]] && default_bind="--bind-to none"
-    # shellcheck disable=SC2034
-    walksync_bind="$(setting walksync_bind "${default_bind}")"
+    # each rank's rsyncs need CPUs beyond its own (bind_default)
+    walksync_bind="$(setting walksync_bind "$(bind_default)")"
+    bind_check walksync_bind "${walksync_bind}" || return 1
 
-    # both are split on blanks into words, never through a shell: no quotes, no globs
-    local k v
-    for k in walksync_opts walksync_bind; do
-        v="${!k}"
-        [[ ${v} =~ ^[-A-Za-z0-9_.,=:/@+%[:space:]]*$ ]] \
-            || { echo "ERROR: [${pair}] ${k}: '${v}': only letters, digits, blanks and -_.,=:/@+% (split on blanks, no quoting)" >&2; return 1; }
-    done
+    # split on blanks into words, never through a shell: no quotes, no globs
+    local v
+    [[ ${walksync_opts} =~ ^[-A-Za-z0-9_.,=:/@+%[:space:]]*$ ]] \
+        || { echo "ERROR: [${pair}] walksync_opts: '${walksync_opts}': only letters, digits, blanks and -_.,=:/@+% (split on blanks, no quoting)" >&2; return 1; }
     # the stage sets these itself
     for v in ${walksync_opts}; do
         case "${v}" in
@@ -171,33 +191,25 @@ copier_load()
 #--------------------------------------------------------------
 # run_hfu <bind> <tool> <dir> [args...] : a tool of the shared install (hfu_root) on every
 # rank of the PBS job (the select line's mpiprocs per node), in its own directory <dir>/
-# (made here); call after pair_load. ${cluster} (derecho|casper) picks the launcher, else
-# hfu_host. In a subshell, config_env.sh loads the install's modules (etc/modules-<host>)
-# and activates its env, so the job's own modules (the sync job's mpifileutils, for dsync)
-# are untouched. <bind>: CPU binding words (hfu_bind or walksync_bind), split on blanks.
-# derecho launches with PALS's mpiexec; casper with the env's conda-forge Open MPI
-# (HFU_MPI=conda): the host Open MPI launcher segfaults now and then.
+# (made here), through the install's bin/hfu-launch; call after pair_load. <bind>: hfu_bind
+# or walksync_bind (bind_check), as the launcher's --depth N or --bind none. The launcher
+# activates the install in its own process, so the job's modules (the sync job's
+# mpifileutils, for dsync) are untouched; it says on stderr which tool and mpiexec it runs,
+# and launches with the MPI the env was built with: PALS's mpiexec on derecho, the env's
+# conda-forge Open MPI on casper (HFU_MPI=conda: the host Open MPI launcher segfaults now
+# and then). ${cluster} (derecho|casper), else hfu_host, names the host if NCAR_HOST is unset.
 run_hfu()
 {
-    local bind launch host tool=$2 dir=$3
-    read -r -a bind <<< "$1"
+    local bind host tool=$2 dir=$3
+    read -r -a bind <<< "$(launch_opts "$1")"
     shift 3
     host="${cluster:-$(hfu_host)}"
-    case "${host}" in
-        # -x PATH: the env is active on this node only, and Open MPI does not forward PATH
-        casper) launch=(mpiexec -x PATH ${PBS_NODEFILE:+--hostfile "${PBS_NODEFILE}"}) ;;
-        *)      launch=(mpiexec --no-transfer) ;;
-    esac
     mkdir -p "${dir}" || return 1
     (
         cd "${dir}" || exit 1
         export NCAR_HOST="${NCAR_HOST:-${host}}"
         [[ ${host} == casper ]] && export HFU_MPI=conda
-        # shellcheck source=/dev/null
-        source "${hfu_root}/etc/config_env.sh" || { echo "ERROR: cannot activate ${hfu_root}"; exit 1; }
-        tool="$(command -v "${tool}")" || { echo "ERROR: no ${tool} in ${hfu_root}"; exit 1; }
-        echo "${tool##*/}: ${tool}, mpiexec: $(command -v mpiexec)"
-        "${launch[@]}" "${bind[@]}" "${tool}" "$@"
+        exec "${hfu_root}/bin/hfu-launch" "${bind[@]}" "${tool}" "$@"
     )
 }
 
