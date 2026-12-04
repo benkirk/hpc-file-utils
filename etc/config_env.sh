@@ -31,7 +31,8 @@ ETC_DIR="${ROOT_DIR}/etc"
 ENV_NAME="conda-env-${NCAR_HOST:-local}"
 ENV_DIR="${ROOT_DIR}/${ENV_NAME}"
 
-# MPI flavour; the Makefile resolves 'auto' the same way
+# MPI flavour; the Makefile resolves 'auto' the same way. bin/hfu-launch picks its mpiexec
+# words by HFU_MPI_MODE after sourcing this file: keep the name and its two values
 HFU_MPI="${HFU_MPI:-auto}"
 case "${HFU_MPI}" in
     auto) case "${NCAR_HOST:-}" in derecho) HFU_MPI_MODE=host ;; *) HFU_MPI_MODE=conda ;; esac ;;

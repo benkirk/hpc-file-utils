@@ -6,6 +6,7 @@ import os
 
 from hpc_file_utils.walk.common.index import add_index_argument
 from hpc_file_utils.walk.common.rankfile import clear, earlier
+from hpc_file_utils.walk.common.summary import present
 from hpc_file_utils.walk.common.tool import Tool
 
 log = logging.getLogger(__name__)
@@ -257,7 +258,6 @@ class RmTool(Tool):
 
     def summary_fields(self, manager, stats):
         from hpc_file_utils.walk.common.index import GZIP_SUFFIX, rank_index_name
-        from hpc_file_utils.walk.find.tool import present
         from hpc_file_utils.walk.rm.report import list_summary, rm_summary
         o = manager.options
         workers = range(1, manager.nranks)

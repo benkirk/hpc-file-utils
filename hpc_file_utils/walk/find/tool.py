@@ -6,17 +6,10 @@ import shlex
 from hpc_file_utils.walk.common.filters import globs_to_regex
 from hpc_file_utils.walk.common.index import add_index_argument, replace_rank_indexes
 from hpc_file_utils.walk.common.rankfile import clear, earlier
+from hpc_file_utils.walk.common.summary import present
 from hpc_file_utils.walk.common.tool import Tool
 
 LIST_FILE = 'walkfind-r{:03d}.list'     # each worker's list, in the working directory
-
-
-def present(names, written):
-    """Of these files in the working directory, the ones this run wrote (stats.written) and
-    that are still there, as absolute paths. A rank with nothing to write opens no file,
-    so one left by an earlier run in the same directory can be lying under its name."""
-    written = set(written)
-    return [os.path.abspath(name) for name in names if name in written and os.path.exists(name)]
 
 
 class FindTool(Tool):

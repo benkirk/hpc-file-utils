@@ -27,11 +27,10 @@ listed names is spread over every rank and a million directories of one name eac
 cost a message apiece.
 """
 
-import gzip
 import os
 from typing import NamedTuple
 
-from hpc_file_utils.walk.common.index import GZIP_MAGIC, HEADER, OFFSET_COLUMNS, STAT_COLUMNS, decode_path
+from hpc_file_utils.walk.common.index import HEADER, OFFSET_COLUMNS, STAT_COLUMNS, decode_path, open_index
 
 
 class Expect(NamedTuple):
@@ -97,16 +96,10 @@ def _positions(columns, where):
         raise ListError(f'{where}: an index without the columns {", ".join(NEEDED)}')
 
 
-def _open(name):
-    with open(name, 'rb') as f:
-        gz = f.read(2) == GZIP_MAGIC
-    return gzip.open(name, 'rb') if gz else open(name, 'rb')
-
-
 def entries(name, from0=False):
     """(path, Expect or None, where) for each entry the list names, in its order; 'where'
     is 'FILE:line' for messages. ListError for a line that is neither form."""
-    with _open(name) as f:
+    with open_index(name, binary=True) as f:
         if from0:
             for n, raw in enumerate(f.read().split(b'\0'), 1):
                 if raw:
