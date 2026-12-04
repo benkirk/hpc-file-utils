@@ -32,7 +32,7 @@ ok_file="preflight.${pair}.ok"
 rm -f "${ok_file}"     # a failed or refused preflight leaves no stale pass behind
 
 [[ -d ${destdir} && ! -L ${destdir} ]] || { echo "ERROR: [${pair}] ${destdir}: not a directory (or a symlink)"; exit 1; }
-[[ -f ${hfu_root}/etc/config_env.sh ]] || { echo "ERROR: hfu_root ${hfu_root}: no etc/config_env.sh"; exit 1; }
+[[ -x ${hfu_root}/bin/hfu-launch ]] || { echo "ERROR: hfu_root ${hfu_root}: no bin/hfu-launch"; exit 1; }
 
 if [[ -n ${since:-} ]]; then
     since_epoch="$(date -d "${since}" +%s)" || { echo "ERROR: since: '${since}' is not a date"; exit 1; }

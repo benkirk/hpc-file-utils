@@ -143,19 +143,23 @@ check_bad "a relative hfu_root"   "must be an absolute path"             "src: $
 # hfu_root and hfu_bind are read for every pair (walkfind runs the HSM preflight); walksync's keys only for walksync
 check_bad "dsync: a relative hfu_root" "must be an absolute path"       "src: ${root}/src/x" "dest: ${root}/dest/x" "hfu_root: relative"
 check_bad "dsync: a glob in hfu_bind" "hfu_bind: "                      "src: ${root}/src/x" "dest: ${root}/dest/x" "hfu_bind: --cpu-bind *"
+# the binding settings are bin/hfu-launch's: CPUs per rank or none, never mpiexec's own words
+check_bad "hfu_bind in mpiexec's words" "'--cpu-bind depth --depth 4' is now 4" "src: ${root}/src/x" "dest: ${root}/dest/x" "hfu_bind: --cpu-bind depth --depth 4"
+check_bad "walksync_bind in mpiexec's words" "walksync_bind: '--bind-to none'" "src: ${root}/src/x" "dest: ${root}/dest/x" "copier: walksync" "walksync_bind: --bind-to none"
+check_bad "hfu_bind of 0 CPUs" "hfu_bind: '0'"                           "src: ${root}/src/x" "dest: ${root}/dest/x" "hfu_bind: 0"
 printf '%s\n' "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" "walksync_bind: --cpu-bind *" | write_conf ok.conf
 expect_eq "dsync pair: walksync keys ignored, hfu keys defaulted" \
           "$(in_pairs ok.conf 'pair_load X && echo "${copier} [${walksync_bind}] [${hfu_root}] [${hfu_bind}]"')" \
-          "dsync [] [/glade/u/apps/opt/hpc-file-utils/current-derecho] [--cpu-bind depth --depth 4]"
-expect_eq "casper: its own install, no binding" \
+          "dsync [] [/glade/u/apps/opt/hpc-file-utils/current-derecho] [4]"
+expect_eq "casper: its own install, binding asked to be none" \
           "$(NCAR_HOST=casper in_pairs ok.conf 'pair_load X && echo "[${hfu_root}] [${hfu_bind}]"')" \
-          "[/glade/u/apps/opt/hpc-file-utils/current-casper] []"
-printf '%s\n' "casper.hfu_bind: --bind-to core" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf bind.conf
-expect_eq "a host-specific hfu_bind" "$(NCAR_HOST=casper in_pairs bind.conf 'pair_load X && echo "[${hfu_bind}]"')" "[--bind-to core]"
+          "[/glade/u/apps/opt/hpc-file-utils/current-casper] [none]"
+printf '%s\n' "casper.hfu_bind: 2" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf bind.conf
+expect_eq "a host-specific hfu_bind" "$(NCAR_HOST=casper in_pairs bind.conf 'pair_load X && echo "[${hfu_bind}]"')" "[2]"
 
 write_conf copier.conf <<EOF
 derecho.copier: walksync     # host-specific global
-walksync_bind: --cpu-bind depth --depth 2
+walksync_bind: 2
 
 [W-plain]
 src:   ${root}/src/w
@@ -186,11 +190,11 @@ copier_of() { pairs_conf=copier.conf bash -c '. ./pairs.sh || exit 1; '"${show}"
 expect_eq "copier: dsync by default" "$(copier_of W-plain)" "dsync|||/glade/u/apps/opt/hpc-file-utils/current-derecho|no"
 export NCAR_HOST=derecho
 expect_eq "copier: host-specific global, defaults" "$(copier_of W-plain)" \
-          "walksync|--rsyncs 8|--cpu-bind depth --depth 2|/glade/u/apps/opt/hpc-file-utils/current-derecho|no"
+          "walksync|--rsyncs 8|2|/glade/u/apps/opt/hpc-file-utils/current-derecho|no"
 expect_eq "copier: per-pair opts and hfu_root; chmod Du+w; no msrsync (auto)" "$(copier_of W-readonly)" \
-          "walksync|--rsyncs 4 --batch-size 4GiB|--cpu-bind depth --depth 2|/glade/u/apps/opt/hpc-file-utils/abc1234-derecho|no"
+          "walksync|--rsyncs 4 --batch-size 4GiB|2|/glade/u/apps/opt/hpc-file-utils/abc1234-derecho|no"
 expect_eq "copier: hsm pair, no msrsync (auto)" "$(copier_of W-hsm)" \
-          "walksync|--rsyncs 8|--cpu-bind depth --depth 2|/glade/u/apps/opt/hpc-file-utils/current-derecho|no"
+          "walksync|--rsyncs 8|2|/glade/u/apps/opt/hpc-file-utils/current-derecho|no"
 expect_eq "copier: per-pair dsync beats the global" "$(copier_of D-dsync)" "dsync|||/glade/u/apps/opt/hpc-file-utils/current-derecho|yes"
 expect_has "pairs_list shows the copier" "$(in_pairs copier.conf pairs_list)" "copier=walksync"
 export NCAR_HOST=casper
@@ -220,16 +224,44 @@ expect_eq "msrsync auto: plain dsync pair" "$(in_pairs pairs.conf 'pair_load C-f
 printf '%s\n' "msrsync: sometimes" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf ms.conf
 expect_has "msrsync: an invalid setting" "$(in_pairs ms.conf 'pair_load X && msrsync_resolve')" "invalid msrsync setting 'sometimes'"
 
-# walksync on casper (conda-forge Open MPI): no PALS binding words by default
+# walksync on casper (conda-forge Open MPI): no binding by default
 printf '%s\n' "copier: walksync" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf wscasper.conf
 expect_eq "walksync on casper: binds nothing by default" \
     "$(NCAR_HOST=casper in_pairs wscasper.conf 'pair_load X && echo "${copier}|${walksync_bind}|${hfu_root}"')" \
-    "walksync|--bind-to none|/glade/u/apps/opt/hpc-file-utils/current-casper"
-expect_eq "walksync on derecho: PALS depth binding by default" \
-    "$(NCAR_HOST=derecho in_pairs wscasper.conf 'pair_load X && echo "${walksync_bind}"')" "--cpu-bind depth --depth 4"
-printf '%s\n' "copier: walksync" "casper.walksync_bind: --bind-to socket" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf wsbind.conf
+    "walksync|none|/glade/u/apps/opt/hpc-file-utils/current-casper"
+expect_eq "walksync on derecho: 4 CPUs a rank by default" \
+    "$(NCAR_HOST=derecho in_pairs wscasper.conf 'pair_load X && echo "${walksync_bind}"')" "4"
+printf '%s\n' "copier: walksync" "casper.walksync_bind: 3" "[X]" "src: ${root}/src/x" "dest: ${root}/dest/x" | write_conf wsbind.conf
 expect_eq "walksync on casper: a host-specific binding" \
-    "$(NCAR_HOST=casper in_pairs wsbind.conf 'pair_load X && echo "${walksync_bind}"')" "--bind-to socket"
+    "$(NCAR_HOST=casper in_pairs wsbind.conf 'pair_load X && echo "${walksync_bind}"')" "3"
+
+# run_hfu: the install's own bin/hfu-launch, in the tool's directory, the binding as the
+# launcher's option. A copy of the real launcher in an install of its own, with a stand-in
+# config (HFU_LAUNCH_CONFIG: the MPI flavour from HFU_MPI, as run_hfu sets it), mpiexec and tool
+fake="${work}/install"
+mkdir -p "${fake}/bin" "${fake}/stub"
+cp "${sync_dir}/../bin/hfu-launch" "${fake}/bin/hfu-launch"
+printf '#!/bin/bash\necho "cwd=${PWD##*/} $*"\n' > "${fake}/stub/mpiexec"
+printf '#!/bin/bash\n' > "${fake}/stub/walkfind"
+chmod +x "${fake}/stub/mpiexec" "${fake}/stub/walkfind"
+printf '%s\n' 'HFU_MPI_MODE="${HFU_MPI:-host}"' "PATH=\"${fake}/stub:\${PATH}\"" > "${fake}/config.sh"
+run_hfu_line() # <cluster> <bind> : what the stand-in mpiexec printed; the launcher's notes go to stderr
+{
+    ( unset NCAR_HOST PBS_NODEFILE HFU_MPI
+      export HFU_LAUNCH_CONFIG="${fake}/config.sh" PBS_JOBID=1.desched1 pairs_conf=pairs.conf
+      . ./pairs.sh || exit 1
+      # shellcheck disable=SC2034  # read by run_hfu
+      cluster=$1 hfu_root="${fake}"
+      run_hfu "$2" walkfind "wf.$1" --name 'C*' --dirs /x 2>/dev/null )
+}
+expect_eq "run_hfu on derecho: PALS, CPUs a rank as --depth, in the tool's directory" "$(run_hfu_line derecho 4)" \
+          "cwd=wf.derecho --no-transfer --cpu-bind depth --depth 4 ${fake}/stub/walkfind --name C* --dirs /x"
+expect_eq "run_hfu on derecho: none" "$(run_hfu_line derecho none)" \
+          "cwd=wf.derecho --no-transfer --cpu-bind none ${fake}/stub/walkfind --name C* --dirs /x"
+expect_eq "run_hfu on casper: the env's Open MPI, none" "$(run_hfu_line casper none)" \
+          "cwd=wf.casper -x PATH --bind-to none ${fake}/stub/walkfind --name C* --dirs /x"
+expect_eq "run_hfu on casper: CPUs a rank" "$(run_hfu_line casper 2)" \
+          "cwd=wf.casper -x PATH --map-by slot:PE=2 --bind-to core ${fake}/stub/walkfind --name C* --dirs /x"
 
 #--------------------------------------------------------------
 # done stamps

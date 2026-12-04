@@ -70,9 +70,9 @@ Tunables, per pair or global:
 | `verify_max_bytes` | `16G` | sampled files up to this size are compared whole; bigger ones by their size, first and last 1 GiB and 8 random 1 GiB windows |
 | `copier` | `dsync` | `dsync` or `walksync`: the bulk copy, see *walksync as the copier* |
 | `walksync_opts` | `--rsyncs 8` | more walksync options, split on blanks (no quotes or globs) |
-| `walksync_bind` | Derecho `--cpu-bind depth --depth 4`, Casper `--bind-to none` | walksync's `mpiexec` CPU binding |
+| `walksync_bind` | Derecho `4`, Casper `none` | walksync's CPUs per rank, or `none`: `bin/hfu-launch`'s `--depth N` or `--bind none` (see *The walkfind preflight*) |
 | `hfu_root` | `/glade/u/apps/opt/hpc-file-utils/current-<host>` | the install walkfind (every pair) and walksync run from |
-| `hfu_bind` | Derecho `--cpu-bind depth --depth 4`, Casper none | walkfind's `mpiexec` CPU binding |
+| `hfu_bind` | Derecho `4`, Casper `none` | walkfind's CPUs per rank, or `none`, as `walksync_bind` |
 | `walksync_inplace` | `auto` | rsync `--inplace` for walksync's copies: `auto` = only into a dest empty at job start, `yes`, `no` |
 
 Safety checks on every pair: src and dest absolute and normalized, different, not nested
@@ -84,7 +84,8 @@ Environment variables override the global settings for one submission, e.g.
 ## Usage
 
 Submit from a login node of the cluster to run on (Derecho or Casper); the job script picks the
-modules for that cluster, launches `dsync` with `mpibind` and the walk tools with `mpiexec`.
+modules for that cluster, launches `dsync` with `mpibind` and the walk tools with the install's
+`bin/hfu-launch`.
 
 ```bash
 make list                                  # parsed settings & pairs - sanity check
@@ -194,8 +195,8 @@ Every pair's first stage, whatever the copier, runs walkfind (`../hpc_file_utils
 "walkfind") from the shared install, on every rank of the job:
 
 ```
-( cd walkfind.<suffix> && source ${hfu_root}/etc/config_env.sh &&
-  mpiexec --no-transfer ${hfu_bind} walkfind --progress 60 --name 'COLD_STORAGE*' --prune-matches \
+( cd walkfind.<suffix> &&
+  ${hfu_root}/bin/hfu-launch <hfu_bind> walkfind --progress 60 --name 'COLD_STORAGE*' --prune-matches \
       --output $PWD/../cold_storage.<pair>.list.found --dirs <src> ) > walkfind.out.<suffix> 2> walkfind.err.<suffix>
 LC_ALL=C sort cold_storage.<pair>.list.found > cold_storage.<pair>.list
 ```
@@ -211,11 +212,30 @@ matched M` line is in `walkfind.out`, and the list holds exactly M lines. `walke
 the source, the root not counted) must be at least 1, and is what `max_delete`'s percentage is
 of.
 
-On Casper the job sets `HFU_MPI=conda` before `config_env.sh`, and launches with the env's
-conda-forge Open MPI (`mpiexec -x PATH --hostfile $PBS_NODEFILE <tool's full path>`): the host
-Open MPI launcher segfaults now and then (*Expectations*, below). `-x PATH`: the env is active on
-the first node only, and without it the other nodes' daemons could not find the tool (exit 66).
-The install's Casper env is conda-forge's Open MPI (`HFU_MPI=auto` on Casper since
+Every walk tool the jobs run (walkfind here, walksync, the dest preflight's walkstat,
+delete_dest's walkrm) goes through `run_hfu` in `pairs.sh`, which runs the install's own
+launcher, `${hfu_root}/bin/hfu-launch` (`../deploy/README.md`, "Using the install"), in the
+tool's directory. The launcher activates the install in its own process, so the job's modules
+(mpifileutils, for dsync) stay as they were, and picks the `mpiexec` words for the MPI the env
+was built with. It says on stderr (`walkfind.err`) which tool and `mpiexec` it ran.
+`<hfu_bind>` above is `--depth N` for `hfu_bind: N` (CPUs per rank), `--bind none` for `none`:
+
+| host | default | launch line |
+|---|---|---|
+| Derecho (cray-mpich, PALS) | `4` | `mpiexec --no-transfer --cpu-bind depth --depth 4 <tool> ...` |
+| Casper (conda-forge Open MPI) | `none` | `mpiexec -x PATH --hostfile $PBS_NODEFILE --bind-to none <tool> ...` |
+
+A binding setting in `mpiexec`'s own words (`--cpu-bind depth --depth 4`)
+is refused when the pair loads, with the word to use. On Casper a number binds each rank to
+that many cores (`--map-by slot:PE=N --bind-to core`), in a job of one node only: the launcher
+refuses it in a job of more, where Open MPI could not bind the second node's ranks.
+`none` is the default there because Open MPI given no binding words held each rank to one CPU
+in a Casper job (measured for #53).
+
+On Casper `run_hfu` sets `HFU_MPI=conda`, so the launcher uses the env's conda-forge Open MPI:
+the host Open MPI launcher segfaults now and then (*Expectations*, below). `-x PATH`: the env is
+active on the first node only, and without it the other nodes' daemons could not find the tool
+(exit 66). The install's Casper env is conda-forge's Open MPI (`HFU_MPI=auto` on Casper since
 2026-11-14, `deploy/README.md`). Tested through `run_hfu` at 2 Casper nodes × 16 from a
 conda-MPI test checkout: 6 of 6 launches ran on 32 ranks (exit 66 on every one before `-x PATH`).
 
@@ -266,8 +286,8 @@ msrsync's `auto`, with walksync (`../hpc_file_utils/walk/README.md`, "walksync")
 the shared install `hfu_root`. It runs on all nodes before the node release:
 
 ```
-( cd walksync.<suffix> && source ${hfu_root}/etc/config_env.sh &&
-  mpiexec --no-transfer ${walksync_bind} walksync --rsync /usr/bin/rsync --exclude 'COLD_STORAGE*' \
+( cd walksync.<suffix> &&
+  ${hfu_root}/bin/hfu-launch <walksync_bind> walksync --rsync /usr/bin/rsync --exclude 'COLD_STORAGE*' \
       --verbose --progress 60 ${walksync_opts} --summary-prefix <pair> --index=gz \
       --dirs <src> --dest <dest> )  > walksync.out.<suffix> 2> walksync.err.<suffix>
 ```
@@ -281,16 +301,17 @@ the shared install `hfu_root`. It runs on all nodes before the node release:
   re-links hard links (walksync copies each name separately), and sets each directory's real
   mode and times, except on chmod pairs, which keep `Du+w` as before.
 - **Environment:** the job's `module --force purge` and mpifileutils stay (dsync needs them);
-  `config_env.sh` loads the install's `etc/modules-derecho` and activates its env in a
-  subshell. `/usr/bin/rsync` has the ACLs and xattrs the env's conda-forge rsync lacks.
+  `bin/hfu-launch` loads the install's `etc/modules-derecho` and activates its env in its own
+  process. `/usr/bin/rsync` has the ACLs and xattrs the env's conda-forge rsync lacks.
 - **Exit status:** a non-zero walksync exit (a failed stat, scan or rsync batch) keeps the pass
   from being stamped, but the job goes on: the serial rsync fills in what walksync missed, and
   the next run stamps the pair. No `--> Copied` summary at all (walksync never started, or a
   rank was lost) aborts the job, as a dsync without `Completed sync` does: on a fresh
   destination the serial rsync would be a single-stream copy of the whole tree. A missing
-  `hfu_root/etc/config_env.sh` aborts before the preflight.
+  `hfu_root/bin/hfu-launch` aborts before the preflight.
 - **Casper** (since 2026-11-15): walksync runs there too, launched with the install's
-  conda-forge Open MPI (`mpiexec -x PATH --hostfile $PBS_NODEFILE --bind-to none`). Casper's
+  conda-forge Open MPI (`mpiexec -x PATH --hostfile $PBS_NODEFILE --bind-to none`, the
+  launcher's line for `walksync_bind: none`). Casper's
   host Open MPI launcher, which used to segfault now and then, is no longer in the path. The
   job's own `openmpi/5.0.8` module (for dsync) stays loaded, but conda's mpi4py finds its own
   libmpi by RPATH: at 2 Casper nodes under the job's modules, all 32 ranks loaded conda's
