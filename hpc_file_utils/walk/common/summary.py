@@ -39,6 +39,15 @@ def run_fields(manager, stats, tool, exit_status):
     }
 
 
+def present(names, written):
+    """Of these files in the working directory, the ones this run wrote (stats.written) and
+    that are still there, as absolute paths: what a tool's summary_fields() names as its
+    lists and index files. A rank with nothing to write opens no file, so one left by an
+    earlier run in the same directory can be lying under its name."""
+    written = set(written)
+    return [os.path.abspath(name) for name in names if name in written and os.path.exists(name)]
+
+
 def write_summary(name, fields):
     """fields as JSON in the file 'name', through name.tmp and a rename: a reader sees the
     whole object or no file. Names that are not valid UTF-8 are written as the \\udcXX

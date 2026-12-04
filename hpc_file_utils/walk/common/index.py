@@ -300,11 +300,14 @@ def read_header(line):
     return Header(tool, columns, roots, others)
 
 
-def open_index(name):
+def open_index(name, binary=False):
     """An index file opened for reading as text: through gzip if it starts with gzip's
-    magic (--index=gz), plain otherwise, whatever its name."""
+    magic (--index=gz), plain otherwise, whatever its name. binary: as bytes, for a reader
+    that decodes each line itself (walkrm's list, which may be an index or raw names)."""
     with open(name, 'rb') as f:
         gz = f.read(2) == GZIP_MAGIC
+    if binary:
+        return gzip.open(name, 'rb') if gz else open(name, 'rb')
     return gzip.open(name, 'rt', encoding='utf-8') if gz else open(name, encoding='utf-8')
 
 
