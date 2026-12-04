@@ -136,7 +136,7 @@ the PR); tried and dropped (with numbers); open.
 - **Open:**
   - S1 (`propagate`, picked, its own PR: it changes behavior): one rule for an earlier run's
     per-rank files. `walkfind` clears its lists and `walkrm` its skipped lists; `walkrm`
-    refuses a taken index name; the other tools do neither. Agreed 2026-12-03: a run clears
+    refuses a taken index name; the other tools do neither. In #56, as agreed 2026-12-03: a run clears
     what it derives (dry-run lists, `walkstat`'s and `walkfind`'s index) and refuses where an
     earlier run's records are (`walktar`'s tars and their index, `walksync`'s index).
   - S2 and S3 (`shell`, `drift`, picked): `sync/pairs.sh`'s `run_hfu` and the three `scans/`
@@ -147,7 +147,8 @@ the PR); tried and dropped (with numbers); open.
   - `tests`: the three timing tests of `docs/walk-changelog.md` (Open) reddened three CI runs
     on 2026-12-03. Under load (6 at once, 72 runs a side, turn about)
     `test_walkstat_stats_a_big_directory_on_every_rank` failed 13 times on `main`'s walk code
-    and 16 on #52 and #54's: the tests, not the changes. A fix of their own is proposed.
+    and 16 on #52 and #54's: the tests, not the changes. Fixed in #57 (up to four tries, and
+    a larger directory for the first).
   - `CLAUDE.md` and the skills (the user's to edit): a layout row for `bin/`, the dry-run rule
     against list mode's skipped lists and index, the seeding case in the Manager trace, a
     brief entry for `bin/`.
