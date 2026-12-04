@@ -100,7 +100,9 @@ built with:
   (the walk README, ["CPU binding"](../hpc_file_utils/walk/README.md#cpu-binding)). The cores
   are counted from the job's CPU set: PBS's `NCPUS` is 1 in a job on both hosts. With Open
   MPI the default is `--bind-to none`, since left to itself it gave each rank one CPU in a
-  Casper job; `--depth N` binds there too (`--map-by slot:PE=N --bind-to core`).
+  Casper job; `--depth N` binds there too (`--map-by slot:PE=N --bind-to core`), in a job of
+  one node. In a job of more it is refused: on two Casper nodes Open MPI could not bind the
+  second node's ranks, and one such failed launch ended with status 0.
   `--bind none` asks for no binding with either.
 - **`--np N`** runs N ranks, not all of the job's; **`--mpi WORDS`** adds launcher words
   (split on blanks).

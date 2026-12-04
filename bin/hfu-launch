@@ -26,7 +26,9 @@
 #            mpiexec -x PATH [--hostfile $PBS_NODEFILE] --bind-to none
 #          -x PATH because the env is active on this node only. Not bound, unless --depth
 #          (--map-by slot:PE=N --bind-to core): left to itself Open MPI gave each rank one
-#          CPU in a casper job, the ceiling the walk README's "CPU binding" is about
+#          CPU in a casper job, the ceiling the walk README's "CPU binding" is about.
+#          --depth is refused when the job has more than one node: there Open MPI 5.0.11
+#          could not bind the second node's ranks, and a failed launch once exited 0
 #
 # NCAR_HOST names the host, as for config_env.sh. Two more are for the tests:
 # HFU_LAUNCH_CONFIG names another file to source in place of etc/config_env.sh, and
@@ -153,6 +155,11 @@ case "${HFU_MPI_MODE:-conda}" in
         launch=(mpiexec -x PATH)
         [[ -n ${PBS_NODEFILE:-} ]] && launch+=(--hostfile "${PBS_NODEFILE}")
         if [[ -n ${depth} ]]; then
+            # two casper nodes, Open MPI 5.0.11: the second node's ranks were given the first
+            # node's CPU numbers, none started, and one such run still ended with status 0
+            if [[ -r ${PBS_NODEFILE:-} ]] && (( $(sort -u "${PBS_NODEFILE}" | wc -l) > 1 )); then
+                die "--depth with Open MPI in a job of more than one node: its ranks could not be bound on the second node when this was tried. Leave --depth out: the default there, --bind-to none, works across nodes"
+            fi
             launch+=(--map-by "slot:PE=${depth}" --bind-to core)
         else
             launch+=(--bind-to none)

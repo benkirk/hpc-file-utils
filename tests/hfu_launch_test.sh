@@ -116,6 +116,10 @@ nf="$(nodefile 16 2)"
 check "conda: in a job"         "mpiexec -x PATH --hostfile ${nf} --bind-to none ${tool} --dirs /x"   -- STUB_MODE=conda "PBS_NODEFILE=${nf}" NCAR_HOST=casper -- walkfind --dirs /x
 check "conda: no job"           "mpiexec -x PATH --bind-to none ${tool}"                              -- STUB_MODE=conda -- walkfind
 check "conda: --depth"          "mpiexec -x PATH --map-by slot:PE=2 --bind-to core ${tool}" -- STUB_MODE=conda -- --depth 2 walkfind
+# ... on one node only: on a second one Open MPI could not bind the ranks (a casper job)
+refuse "conda: --depth on two nodes" "--depth with Open MPI in a job of more than one node" -- STUB_MODE=conda "PBS_NODEFILE=${nf}" NCAR_HOST=casper -- --print --depth 2 walkfind
+nf="$(nodefile 4 1)"
+check "conda: --depth on one node" "mpiexec -x PATH --hostfile ${nf} --map-by slot:PE=2 --bind-to core ${tool}" -- STUB_MODE=conda "PBS_NODEFILE=${nf}" NCAR_HOST=casper -- --depth 2 walkfind
 check "conda: --bind none"      "mpiexec -x PATH --bind-to none ${tool}"               -- STUB_MODE=conda -- --bind none walkfind
 check "conda: --np and --mpi"   "mpiexec -x PATH --bind-to none -n 3 --oversubscribe ${tool}"         -- STUB_MODE=conda -- --np 3 --mpi --oversubscribe walkfind
 check "the tool's own options are its own" "mpiexec -x PATH --bind-to none ${tool} --print --depth 9 -h" -- STUB_MODE=conda -- walkfind --print --depth 9 -h
