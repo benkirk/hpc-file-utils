@@ -12,12 +12,22 @@ LIST_FILE = 'walkfind-r{:03d}.list'     # each worker's list, in the working dir
 LIST_GLOB = 'walkfind-r[0-9][0-9][0-9]*.list'
 
 
+def present(names, written):
+    """Of these files in the working directory, the ones this run wrote (stats.written) and
+    that are still there, as absolute paths. A rank with nothing to write opens no file,
+    so one left by an earlier run in the same directory can be lying under its name."""
+    written = set(written)
+    return [os.path.abspath(name) for name in names if name in written and os.path.exists(name)]
+
+
 class FindTool(Tool):
 
     name = 'walkfind'
     description = ('Walk directory trees in parallel (MPI) and list the entries that match, like find: '
                    '--name GLOB (and --prune-matches) tested on the name before any stat, the selecting '
-                   'filters on the matches, one list per rank or one --output file.')
+                   'filters on the matches, one list per rank or one --output file. Symlinks are listed, '
+                   'never followed: a --dirs root that is a symlink to a directory is walked, a link '
+                   'below it is an entry of type l whatever it points to.')
     examples = ("mpiexec -n 32 walkfind --dirs /glade/campaign/proj --name '*.nc' --mtime-older 5y --output old-nc.list",
                 'mpiexec -n 32 walkfind --dirs /glade/campaign/proj --name COLD_STORAGE --prune-matches --type d')
     batch_help = 'the names that match are stat\'ed and listed a batch at a time'
@@ -66,6 +76,16 @@ class FindTool(Tool):
         if options.output is not None:
             join_lists(options.output, [LIST_FILE.format(r) for r in range(1, manager.nranks)])
         print('\n'.join(find_lines(stats, options, LIST_FILE)), flush=True)
+
+    def summary_fields(self, manager, stats):
+        from hpc_file_utils.walk.common.index import GZIP_SUFFIX, rank_index_name
+        from hpc_file_utils.walk.find.report import find_summary
+        o = manager.options
+        workers = range(1, manager.nranks)
+        suffix = GZIP_SUFFIX if o.index == 'gz' else ''
+        indexes = [rank_index_name(o.summary_prefix, r) + suffix for r in workers] if o.index else []
+        return find_summary(stats, o, present((LIST_FILE.format(r) for r in workers), stats.written),
+                            present(indexes, stats.written))
 
     def make_worker(self):
         from hpc_file_utils.walk.find.worker import FindWorker

@@ -39,13 +39,15 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
                                      formatter_class=HelpFormatter)
 
     # the options every tool takes
-    parser.add_argument('-d', '--dirs', nargs='+', metavar='DIR', required=True, help=tool.dirs_help)
+    parser.add_argument('-d', '--dirs', nargs='+', metavar='DIR', default=[], help=tool.dirs_help + ' (required, unless --dirs-from gives them)')
+    parser.add_argument('--dirs-from', metavar='FILE', help='Take the directories from FILE, one per line, each line as written (no quoting, no escapes; empty lines are skipped): for more of them than a command line holds. With --dirs too, those come first')
     parser.add_argument('-p', '--progress', type=int, default=5, metavar='SECONDS', help='Seconds between progress lines; 0 or less prints none (default: 5)')
     parser.add_argument('-v', '--verbose', action='store_true', help='Print detailed information (per-rank counts, Manager counters)')
     parser.add_argument('--local-queue-max', default=1000, type=int, metavar='N', help='Subdirectories a worker keeps for itself; past this it sends the oldest half to the Manager (default: 1000)')
     parser.add_argument('--dirs-per-dispatch', default=8, type=int, metavar='N', help='Directories the Manager hands an idle worker at once (default: 8)')
     parser.add_argument('--batch-files', default=1000, type=int, metavar='N', help=f'Names per batch, the unit of work an idle rank can take from a busy one: {tool.batch_help} (default: 1000)')
     parser.add_argument('--profile', action='store_true', help='Every rank writes a cProfile of its run to profile-r{rank}.prof in the working directory (read with python -m pstats)')
+    parser.add_argument('--summary-json', metavar='FILE', help='Rank 0 also writes the run\'s counts and its exit status to FILE as one JSON object, for a script to read instead of the "-->" lines (the walk README, "The summary as JSON"). An earlier FILE is removed before the walk, and FILE appears, by a rename, when the run ends: no FILE means the run did not end')
 
     # the options only some tools take. A tool that does not use one does not accept it;
     # the options still carry every name, at its default, so no reader has to ask which tool runs.
@@ -73,6 +75,20 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
     args = parser.parse_args(argv)
     args.app = appname
     args.verb = tool.verb
+
+    # first, before anything can refuse the run: an earlier run's summary must never be
+    # read as this one's, so FILE is gone from here until this run ends
+    if args.summary_json is not None:
+        args.summary_json = os.path.abspath(args.summary_json)
+        if not os.path.isdir(os.path.dirname(args.summary_json)):
+            raise FileNotFoundError(f'--summary-json: no such directory: {os.path.dirname(args.summary_json)}')
+        if os.path.lexists(args.summary_json):
+            os.unlink(args.summary_json)
+
+    if args.dirs_from is not None:
+        args.dirs = args.dirs + read_dirs_file(args.dirs_from)
+    if not args.dirs:
+        parser.error('no directory to walk: give --dirs DIR [DIR ...] or --dirs-from FILE')
 
     # consistency checks
     if args.local_queue_max < 2:
@@ -111,3 +127,15 @@ def parse_options(appname: str, argv: list[str] | None = None) -> argparse.Names
 
     tool.check(parser, args)
     return args
+
+
+def read_dirs_file(name: str) -> list[str]:
+    """--dirs-from: FILE's lines as directories, each exactly as written (its bytes, as
+    os.fsdecode() reads a name), the empty ones skipped. FileNotFoundError, naming the
+    option, if FILE cannot be read."""
+    try:
+        with open(name, 'rb') as f:
+            data = f.read()
+    except OSError as e:
+        raise FileNotFoundError(f'--dirs-from: cannot read {name}: {e.strerror}')
+    return [os.fsdecode(line) for line in data.split(b'\n') if line]

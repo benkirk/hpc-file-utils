@@ -90,6 +90,7 @@ Every tool takes these. Sizes are binary whatever the suffix: `10MB` is 10 × 10
 | option | default | meaning |
 |---|---|---|
 | `-d`, `--dirs DIR [DIR ...]` | required | The directories to walk (`walksync`: exactly one, the source; `walkrm`: the targets) |
+| `--dirs-from FILE` | none | Take the directories from FILE, one per line, each line as written (no quoting, no escapes; empty lines are skipped). For more of them than a command line holds; with `--dirs` too, those come first |
 | `-p`, `--progress SECONDS` | 5 | Seconds between progress lines; 0 or less prints none |
 | `-v`, `--verbose` | off | Per-rank counts and the Manager's counters |
 | `--batch-files N` | 1000 | Names per batch |
@@ -97,6 +98,7 @@ Every tool takes these. Sizes are binary whatever the suffix: `10MB` is 10 × 10
 | `--local-queue-max N` | 1000 | Subdirectories a worker keeps; past this it sends the oldest half to the Manager |
 | `--dirs-per-dispatch N` | 8 | Directories the Manager hands an idle worker at once |
 | `--profile` | off | Every rank writes `profile-r{rank}.prof` (cProfile; read with `python -m pstats`) |
+| `--summary-json FILE` | none | Rank 0 also writes the run's counts and exit status to FILE as JSON. See [The summary as JSON](#the-summary-as-json) |
 
 The report options belong to `walkstat`, and to `walksync` when it is asked for a summary:
 
@@ -130,7 +132,7 @@ removes whole trees and refuses them. There are two kinds, and they behave diffe
 | `--mtime-older WHEN`, `--mtime-newer WHEN` (also `--atime-*`, `--ctime-*`) | its time is before (older) or after (newer) WHEN: an age, `N[smhdwy]` (a bare N is days, y = 365 days), or a local date, `YYYY-MM-DD[THH:MM[:SS]]`. Older and newer together give a window. | `-mtime +N`, `-newermt DATE` |
 | `--user U[,U...]`, `--group G[,G...]` (repeatable) | it is owned by one of them; each is a name, or else a numeric id | `-user`, `-group` |
 | `--min-size SIZE`, `--max-size SIZE` | its `st_size` is within the bounds | `-size +Nc`, `-size -Nc` |
-| `--type T[,T...]` | its type is one of `f d l p s b c` | `-type` |
+| `--type T[,T...]` | its type is one of `f d l p s b c`. The type is the entry's own (`lstat`): a symlink to a file is `l`, never `f` | `-type` |
 
 Different kinds AND together; the values of one kind OR together. Rank 0 resolves everything
 once (names to ids, ages and dates to absolute times, globs to one regex) and sends it with the
@@ -344,9 +346,13 @@ What to expect:
 
 - **Matching.** `--name` is tested on the name; the selecting filters are then tested on the
   matches' `stat`, ANDed with it. `--exclude` prunes before anything. The `--dirs` roots are
-  never tested (`-mindepth 1`). A root that is a symlink to a directory is walked, as
-  `rsync SRC/` does. With `--prune-matches`, a matching directory is pruned even when a
-  selecting filter keeps it off the list.
+  never tested (`-mindepth 1`). With `--prune-matches`, a matching directory is pruned even
+  when a selecting filter keeps it off the list.
+- **Symlinks are listed, never followed**, as `find` without `-L`. A root that is a symlink
+  to a directory is walked, as `rsync SRC/` does; a link below a root is an entry of type
+  `l`, whatever it points to, with the link's own size and times. So `--type f` leaves out
+  a file that is reached through a link: in a tree that publishes its files as links
+  (`v20200101/x.nc -> ../files/d20200101/x.nc`), list them with `--type f,l`.
 - **Lists.** Each worker writes `walkfind-r{rank}.list` in the working directory, one path per
   line as walked, with `\n`, `\t` and `\xNN` escapes for control characters and undecodable
   bytes. `--output FILE` joins them in rank order (through `FILE.tmp`, then a rename); FILE
@@ -360,6 +366,8 @@ What to expect:
   ```
 
   then what was excluded or pruned, what the filters dropped, and where the list is.
+  `--summary-json FILE` gives a script the same counts without parsing the line
+  ([The summary as JSON](#the-summary-as-json)).
 
 `sync/` runs it as its HSM preflight: `--name 'COLD_STORAGE*' --prune-matches`.
 
@@ -384,13 +392,19 @@ the directories, deepest first, after it. **There is no undo.** Run it with `--d
 - Every target must be strictly below an allowed root after resolving symlinks; a root itself
   is refused.
 - A target that is a symlink, `/`, a target given twice, or one inside another is refused.
+  Only the target's own name is tested for being a link: a path that passes through a
+  symlinked directory higher up is resolved, and it is the resolved path that must be below
+  an allowed root (itself resolved) and that is walked.
+- Thousands of targets are fine: give them with `--dirs-from FILE`. A removed target's
+  parent stays, even when that leaves it empty.
 - Filters are refused: `walkrm` removes everything below its targets.
 
 During the walk:
 
 - **Symlinks are removed, never followed.** A directory is opened with `O_NOFOLLOW`, and an
   unlink batch reopens its directory and checks that it is the one scanned (`st_dev`,
-  `st_ino`) before unlinking by name relative to it.
+  `st_ino`) before unlinking by name relative to it. What a link points to stays: in a tree
+  that publishes its files as links, the directories holding the files must be targets too.
 - **No filesystem boundary is crossed.** A subdirectory on another device is an error and is
   left alone.
 - **Read-only directories** that the user owns are given `u+rwx` first; one owned by someone
@@ -430,6 +444,64 @@ finished.
 
 Errors go to stderr as `[rank] LEVEL message`, and every tool ends with
 `--> N entries could not be scanned (see stderr)` when there were any.
+
+### The summary as JSON
+
+`--summary-json FILE` makes rank 0 write the run's counts and its exit status to FILE as one
+JSON object, so a script need not parse the `-->` lines. The lines are still printed.
+
+```json
+{
+ "hfu_summary": 1,
+ "tool": "walkfind",
+ "exit_status": 0,
+ "errors": 0,
+ "ranks": 32,
+ "dirs": ["/glade/campaign/proj"],
+ "filters": "--type f,l",
+ "started": "2026-12-03T10:15:02",
+ "ended": "2026-12-03T10:16:07",
+ "walk_seconds": 64.118,
+ "walked": {"entries": 1200000, "directories": 45000},
+ "matched": {"total": 500000, "bytes": 1234567890, "by_type": {"f": 400000, "l": 100000}},
+ "excluded": 0,
+ "pruned": 0,
+ "not_selected": 700000,
+ "print0": false,
+ "output": "/glade/work/me/run1/found.list",
+ "lists": [],
+ "index": []
+}
+```
+
+| field | |
+|---|---|
+| `hfu_summary` | The format's version, 1. Fields may be added: ignore the ones you do not know |
+| `exit_status` | The status the tool exits with. Read it here: under PALS the launcher may report 143 for any non-zero status |
+| `errors` | What could not be read, scanned, copied or removed, summed over the ranks |
+| `dirs`, `filters` | The directories walked (`walkrm`: the targets, resolved) and the filters as the banner prints them, or `null` |
+| `started`, `ended`, `walk_seconds` | Local times; `started` is the "now" that ages such as `--mtime-older 5y` are measured from |
+| `walked` | The tool's two counts of the walk. `walkfind`: the entries below the roots and the directories scanned, as in its `Find:` line |
+
+`walkfind` adds `matched` (the total, its bytes, and the count of each type that matched),
+`excluded`, `pruned` and `not_selected` (the numbers of its `Not walked:` and `Not listed:`
+lines), `print0`, `output` (or `null`), `lists` (the per-rank lists, when there is no
+`--output`) and `index` (the index files written). `walkrm` adds `dry_run`, `allowed_roots`,
+`removed` (`files` and `directories`: what a dry run would remove), `chmod`, `vanished`,
+`cross_device`, `kept` (the `--keep-root` targets), `rmdir_seconds` and `lists` (the dry
+run's). The other three tools write the common fields only, for now. File names are
+absolute paths, and only of files this run wrote: a rank with nothing to write opens no
+file, so an earlier run's can still be lying in the directory under the same name.
+
+How to read it:
+
+- **Check the launcher's status first**, then the file. A usage error (exit 2) is found
+  before the option is read and leaves an earlier FILE in place.
+- **A FILE that exists is otherwise this run's.** Once the option is read, an earlier FILE is
+  removed, and the new one appears by a rename when the run ends. No FILE means the run was
+  refused, was killed, or aborted.
+- A name that is not valid UTF-8 is written with `\udcXX` escapes, which Python's `json`
+  turns back into the name `os.fsencode()` accepts.
 
 ## Indexes
 

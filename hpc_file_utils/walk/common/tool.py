@@ -58,6 +58,11 @@ class Tool:
     def report(self, manager, stats) -> None:
         """Rank 0, after the walk's balance lines: the tool's own reports."""
 
+    def summary_fields(self, manager, stats) -> dict:
+        """Rank 0, after report(): the tool's own fields of --summary-json, after the ones
+        every tool gives (common/summary.py), from the counts its '-->' lines print."""
+        return {}
+
     def exit_status(self, total_errors: int, options: argparse.Namespace) -> int:
         """The job's exit status after a walk, by the tool's errors_exit: errors are only
         counted unless --fail-on-errors makes them fatal (2); or any error is 1."""

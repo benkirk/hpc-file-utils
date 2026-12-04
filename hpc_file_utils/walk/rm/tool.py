@@ -65,10 +65,13 @@ class RmTool(Tool):
             if real in targets:
                 parser.error(f'{d} ({real}) is given twice')
             targets.append(real)
-        for a in targets:
-            for b in targets:
-                if strictly_under(b, a):
-                    parser.error(f'{b} is inside {a}: give the outer one only')
+        given = set(targets)             # one inside another: by its ancestors, since --dirs-from can give thousands
+        for t in targets:
+            outer = os.path.dirname(t)
+            while outer != '/':
+                if outer in given:
+                    parser.error(f'{t} is inside {outer}: give the outer one only')
+                outer = os.path.dirname(outer)
         args.dirs_given = list(args.dirs)
         args.dirs = targets
         args.allowed_roots = roots
@@ -129,6 +132,12 @@ class RmTool(Tool):
     def report(self, manager, stats):
         from hpc_file_utils.walk.rm.report import rm_lines
         print('\n'.join(rm_lines(stats, manager.options, manager.walk_elapsed, manager.rmdir_seconds)), flush=True)
+
+    def summary_fields(self, manager, stats):
+        from hpc_file_utils.walk.find.tool import present
+        from hpc_file_utils.walk.rm.report import rm_summary
+        names = (DRYRUN_FILE.format(r) for r in range(1, manager.nranks))
+        return rm_summary(stats, manager.options, manager.rmdir_seconds, present(names, stats.written))
 
     def make_worker(self):
         from hpc_file_utils.walk.rm.worker import RmWorker

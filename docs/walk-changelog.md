@@ -13,8 +13,9 @@ phase 3.5 (local queues and sharing), phase 4 (filters), phases 5 and 5.5 (batch
 read-ahead), phase 6 (walksync), the sweep (Parts A to E: refactor, walktar onto stat batches,
 indexes, logging), perf-1 (CPU binding, `--stat-threads`, multi-node walktar), indexes-2
 (`--index=gz`, walksync `--index`, the import contract), tools-find-rm (walkfind, walkrm,
-in-flight bytes, exit statuses) and tail-fixes (sharing the last directory, walking before
-copying). "4F", "4D" and "3A" are directory pairs of the CGD migration (`sync/pairs.conf`);
+in-flight bytes, exit statuses), tail-fixes (sharing the last directory, walking before
+copying) and the first requests from a consumer outside this repository (`--dirs-from`,
+`--summary-json`). "4F", "4D" and "3A" are directory pairs of the CGD migration (`sync/pairs.conf`);
 VIT, `manyfiles`, `bigdir` and `.Radiosonde` are benchmark trees. `hfu-bench/` paths name
 benchmark scripts kept outside this repository.
 
@@ -823,3 +824,22 @@ Structure only, except where a line says the output changed.
   logic, and a template with hooks would add a call per entry and four methods per tool to
   save about ten lines in each.
 
+### For scripts that drive the tools: `--dirs-from`, `--summary-json`, symlinks in `--help`
+
+Asked for by the first consumer outside this repository, which builds a catalog with
+`walkfind` and plans removals with `walkrm`. Nothing printed on stdout changed.
+
+- **`--dirs-from FILE`** (every tool): the directories to walk, one per line as written, in
+  place of or after `--dirs`. Thousands of `walkrm` targets no longer depend on how long a
+  command line `mpiexec` passes on. `walkrm`'s test for one target inside another now walks
+  each target's ancestors (it compared every pair, which grows with the square of their number).
+  Not changed: a worker still finds a subdirectory's target by trying each target's prefix,
+  which is a cost per subdirectory scanned that grows with the number of targets.
+- **`--summary-json FILE`** (every tool): the counts of the `-->` lines and the exit status
+  as one JSON object, written by rank 0 through a rename after the reports. `walkfind` and
+  `walkrm` add their own fields; the other tools write the common ones. Each tool's lines and
+  its JSON are formatted from one set of counts (`find_counts()`, `rm_counts()`).
+- **Symlinks in `--help`.** `--type` and `walkfind --help` now say what was only in the
+  README: every test is on the entry's own `lstat`, so a symlink to a file is `l`, never `f`,
+  and links below a root are listed, never followed. A catalog of a tree that publishes its
+  files as links had been built once with `--type f` and had missed them.

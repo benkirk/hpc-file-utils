@@ -6,6 +6,7 @@ prints, and its walked count is every entry find visits (pruned directories list
 contents not). Only predicates GNU and BSD find both accept (see test_filtering.py).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -130,9 +131,64 @@ def test_index_records_the_matches(walk, golden_tree, tmp_path):
 def test_an_unreadable_directory_fails_the_run(walk, unreadable_tree, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root reads a mode-000 directory")
-    r, listed = walkfind(walk, unreadable_tree.root, tmp_path, "--name", "*.dat")
+    r, listed = walkfind(walk, unreadable_tree.root, tmp_path, "--name", "*.dat", "--summary-json", "s.json")
     assert not r.timed_out and walk.exit_status_matches(r.returncode, 1), r.report()
     assert "Cannot scan" in r.stderr and listed == [f"{unreadable_tree.root}/ok/a.dat"]
+    s = json.loads((tmp_path / "s.json").read_text())
+    assert (s["exit_status"], s["errors"], s["matched"]["total"]) == (1, 1, 1)
+
+
+def test_symlinks_are_listed_never_followed(walk, tmp_path):
+    """A tree that publishes its files as links: --type f is the files, not the links to
+    them; a link to a directory is one entry, not walked; a root that is a link is walked."""
+    tree = tmp_path / "tree"
+    (tree / "files" / "d1").mkdir(parents=True)
+    (tree / "v1").mkdir()
+    (tree / "files" / "d1" / "x.nc").write_text("data")
+    os.symlink("../files/d1/x.nc", tree / "v1" / "x.nc")
+    os.symlink("files", tree / "dirlink")
+    root = tmp_path / "root-link"
+    os.symlink(tree, root)
+    for types, names in (("f", {"files/d1/x.nc"}),
+                         ("l", {"v1/x.nc", "dirlink"}),
+                         ("f,l", {"files/d1/x.nc", "v1/x.nc", "dirlink"})):
+        r, listed = walkfind(walk, root, tmp_path / f"run-{types}", "--type", types)
+        assert r.ok, r.report()
+        assert set(listed) == {f"{root}/{name}" for name in names}, types
+        assert r.ints(FIND_RE)[:2] == (6, 4)       # the link to a directory is an entry, never a directory scanned
+
+
+def test_summary_json_says_what_the_find_line_says(walk, golden_tree, tmp_path):
+    """--summary-json: the counts of the 'Find:' line, the exit status and where the list is;
+    an earlier file of that name is replaced."""
+    (tmp_path / "s.json").write_text("from an earlier run")
+    r, listed = walkfind(walk, golden_tree.root, tmp_path, "--exclude", "odd names", "--type", "f,l",
+                         "--summary-json", "s.json", "--index")
+    assert r.ok, r.report()
+    s = json.loads((tmp_path / "s.json").read_text())
+    walked, dirs, matched = r.ints(FIND_RE)
+    assert (s["hfu_summary"], s["tool"], s["exit_status"], s["errors"], s["ranks"]) == (1, "walkfind", 0, 0, 4)
+    assert s["dirs"] == [str(golden_tree.root)] and "--type f,l" in s["filters"]
+    assert s["walked"] == {"entries": walked, "directories": dirs}
+    assert s["matched"]["total"] == matched == len(listed)
+    assert set(s["matched"]["by_type"]) == {"f", "l"} and sum(s["matched"]["by_type"].values()) == matched
+    assert f"({s['matched']['bytes']:,} bytes)" in r.stdout
+    assert s["excluded"] == 1 and s["not_selected"] == r.ints(r"^--> Not listed: ([\d,]+) ")[0]
+    assert s["output"] == str(tmp_path / "found.list") and s["lists"] == [] and s["print0"] is True
+    assert s["index"] == sorted(str(p) for p in tmp_path.glob("index-r*.tsv")) != []
+    assert not (tmp_path / "s.json.tmp").exists()
+
+
+def test_dirs_from_walks_every_directory_listed(walk, golden_tree, tmp_path):
+    roots = sorted(str(p) for p in Path(golden_tree.root).iterdir() if p.is_dir() and not p.is_symlink())
+    assert len(roots) > 1
+    (tmp_path / "roots.txt").write_bytes(b"".join(os.fsencode(d) + b"\n" for d in roots))
+    r = walk.run("walkfind", [], cwd=tmp_path, args=["--print0", "--output", "found.list", "--dirs-from", "roots.txt",
+                                                    "--summary-json", "s.json"])
+    assert r.ok, r.report()
+    listed = {os.fsdecode(p) for p in (tmp_path / "found.list").read_bytes().split(b"\0") if p}
+    assert listed == set().union(*(find(d) for d in roots))
+    assert json.loads((tmp_path / "s.json").read_text())["dirs"] == roots
 
 
 @pytest.mark.parametrize("args, message", [
@@ -143,3 +199,22 @@ def test_an_unreadable_directory_fails_the_run(walk, unreadable_tree, tmp_path):
 def test_bad_options_are_refused(walk, golden_tree, tmp_path, args, message):
     r = walk.run("walkfind", [golden_tree.root], cwd=tmp_path, args=args)
     assert not r.timed_out and r.returncode != 0 and message in r.stderr, r.report()
+
+
+def test_summary_json_names_only_the_files_this_run_wrote(walk, tmp_path):
+    """A rank with nothing to list opens no file, so one an earlier run left under its name
+    stays: the JSON's lists and index are the files written now, not the ones lying there."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "only").write_text("x")
+    cwd = tmp_path / "run"
+    cwd.mkdir()
+    for rank in (1, 2, 3):
+        (cwd / f"walkfind-r{rank:03d}.list").write_text("/stale\n")
+        (cwd / f"index-r{rank:03d}.tsv").write_text("stale\n")
+    r = walk.run("walkfind", [root], cwd=cwd, args=["--index", "--summary-json", "s.json"])
+    assert r.ok, r.report()
+    s = json.loads((cwd / "s.json").read_text())
+    for names, pattern in ((s["lists"], "walkfind-r*.list"), (s["index"], "index-r*.tsv")):
+        fresh = sorted(str(p) for p in cwd.glob(pattern) if "stale" not in p.read_text())
+        assert names == fresh and len(fresh) == 1, r.report()
