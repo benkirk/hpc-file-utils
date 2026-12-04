@@ -108,8 +108,12 @@ built with:
   (split on blanks).
 - **`--print`** shows the command line and where the tool is, and runs nothing.
 - It needs `NCAR_HOST` (login shells and `#!/bin/bash -l` jobs have it), and on Derecho a PBS
-  job: cray-mpich launches nowhere else. An env built with `HFU_MPI=host` on any other host
-  is refused: the launcher knows Derecho's host launcher only.
+  job: cray-mpich launches nowhere else.
+- **It is a convenience, never the only way.** With the env active the tools are ordinary MPI
+  programs, and the first form above (`source ${HFU_ROOT}/etc/config_env.sh`, then
+  `mpiexec ... <tool>`) always works. That is the way for an env built with `HFU_MPI=host`
+  anywhere but Derecho, which the launcher refuses: the only host launcher it knows is
+  Derecho's, and each MPI's launch words are its own.
 - What it reports goes to stderr; stdout is the tool's.
 
 `sync/`'s `run_hfu` and the scan scripts still carry their own launch lines: they name an
@@ -127,7 +131,9 @@ conda-forge's does not, so Casper switched on 2026-11-14. On Casper, launch acro
 `mpiexec -x PATH --hostfile $PBS_NODEFILE ...`: the env is active on the first node only.
 An env built with another `HFU_MPI` (`make update HFU_MPI=host` on Casper) must be used with
 the same `HFU_MPI` set before sourcing. Otherwise `config_env.sh` looks for an env that was
-never built, and fails, since users cannot write the install.
+never built, and fails, since users cannot write the install. `bin/hfu-launch` does not launch
+such a build off Derecho (above), so update links it without the launcher's test and says so;
+launch it with the host's own `mpiexec`.
 
 ## Prerequisites
 

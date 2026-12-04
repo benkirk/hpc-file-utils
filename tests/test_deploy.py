@@ -367,6 +367,27 @@ def test_a_launcher_that_fails_keeps_the_build_from_being_linked(site):
 
 
 @needs_gmake
+def test_a_host_mpi_build_off_derecho_is_linked_without_the_launchers_test(site):
+    """bin/hfu-launch refuses an env built with HFU_MPI=host anywhere but derecho, so
+    update does not run it for such a build (make update HFU_MPI=host on casper): the
+    tools' --help still gate it, and it is used with the host's own mpiexec."""
+    launcher = site["src"] / "bin" / "hfu-launch"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\nexit 3\n")          # as the real one would refuse
+    launcher.chmod(0o755)
+    sha = site["commit"]("a launcher that refuses")
+    proc = site["make"]("casper", "update", HFU_MPI="host")
+    assert "bin/hfu-launch not tested" in proc.stdout
+    assert _links(site["root"], "casper") == (sha, None)
+    assert (site["root"] / sha / "conda-env-casper" / "hfu_mpi").read_text().strip() == "host"
+    # the same build on derecho, and casper's usual one, do run it
+    for host, env in (("derecho", {"HFU_MPI": "host"}), ("casper", {})):
+        other = site["commit"]("again for %s" % host)
+        proc = site["make"](host, "update", check=False, **env)
+        assert proc.returncode != 0 and not (site["root"] / other / (".deployed-" + host)).exists()
+
+
+@needs_gmake
 def test_usage_names_this_hosts_current():
     out = subprocess.run([GMAKE, "-s", "-f", str(DEPLOY_MAKEFILE), "usage", "ROOT=/opt/x"],
                          capture_output=True, text=True, check=True).stdout

@@ -222,8 +222,14 @@ update:
 	  # the launcher, where the commit has one (an older REF does not).  --print, since --help
 	  # ends before it looks at its install: this makes it activate the env just built, as the
 	  # build did, and find a tool in it
+	  # Not for a host-MPI build anywhere but derecho: the launcher refuses those (it knows
+	  # derecho's host launcher only), and such a build is used with its host's own mpiexec.
 	  if [ -e "$$sha/bin/hfu-launch" ]; then
-	    env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" "$$sha/bin/hfu-launch" --print walkstat --dirs / >/dev/null
+	    if [ "$(HFU_MPI)" = host ] && [ "$(HOST)" != derecho ]; then
+	      echo "update: bin/hfu-launch not tested: it does not launch a host-MPI build on $(HOST) (source etc/config_env.sh, then the host's mpiexec)"
+	    else
+	      env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL NCAR_HOST="$(HOST)" HFU_MPI="$(HFU_MPI)" "$$sha/bin/hfu-launch" --print walkstat --dirs / >/dev/null
+	    fi
 	  fi
 	  # open only what this update made: this host's env.  Not chmod -R of the checkout:
 	  # another host may be building its env there (the 2026-11-11 race), and the
